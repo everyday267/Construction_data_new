@@ -34,6 +34,17 @@ python scripts/build_html.py --year 2026     # → "(2026) 건설업시공능력
 
 **매년 8월 2일** (시공능력평가 연간 공시 직후). GitHub Actions가 해당일에 갱신 체크리스트 이슈를 자동 생성합니다 (`.github/workflows/annual-update-reminder.yml`). 절차는 PRD §9 참고.
 
+## 개찰결과 PDF 메일 발송 (LH · 나라장터)
+
+Claude에게 "LH 2604209 개찰결과 김과장(abc@회사.com)에게 보내줘" 또는 "나라장터 R26BK01883284 개찰결과 보내줘"라고 하면, 사이트 개찰결과 화면에서 **예정가격**을 확인하고 **[인쇄] 화면 PDF**를 첨부해 Gmail로 보냅니다 (API 미사용).
+
+```bash
+node scripts/bid_result/fetch_bid_result.js lh  2604209         # 직접 실행: 값 + PDF만 받기
+node scripts/bid_result/fetch_bid_result.js g2b R26BK01883284
+```
+
+상세: [docs/bid_result.md](docs/bid_result.md) · 절차서: `.claude/skills/bid-result-mail/SKILL.md`
+
 ## 폴더 구조
 
 | 경로 | 내용 |
@@ -42,6 +53,8 @@ python scripts/build_html.py --year 2026     # → "(2026) 건설업시공능력
 | `RAW_new/` | 협회 제공 원본 파일 (xlsx·csv) |
 | `raw/` | 소스별 표준 raw CSV 6개 |
 | `scripts/` | 크롤러·정규화·빌드 스크립트, HTML 템플릿 |
+| `scripts/bid_result/` | 개찰결과 PDF 수집기 (LH·나라장터) |
+| `.claude/skills/bid-result-mail/` | 개찰결과 메일 발송 절차 (Claude용) |
 | `data/` | 파이프라인 중간 산출물 (git 미추적) |
 | `dataset-map.json` | 데이터셋 메타 정보 |
 | `(<연도>) 건설업시공능력평가 조회_v5.html` | 최종 산출물 |
