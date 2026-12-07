@@ -87,7 +87,7 @@ async function clickPeriod(page, months) {
 
 async function fetchG2B({ bidNo, bidOrd, months = 6, outDir, browser }) {
   if (!/^R\d{2}[A-Z]{2}\d{8}$/.test(bidNo)) throw fatal(`나라장터 입찰공고번호 형식이 아닙니다 (예: R26BK01883284): ${bidNo}`, 'BAD_INPUT');
-  return withRetry('나라장터 개찰결과', 3, async () => {
+  return withRetry('나라장터 개찰결과', 3, async attempt => {
     const ctx = await newContext(browser);
     // 인쇄창 대신 PDF로 저장하기 위해 print/close 를 가로챈다 (팝업 인쇄용 새 창 포함)
     await ctx.addInitScript(() => {
@@ -95,8 +95,9 @@ async function fetchG2B({ bidNo, bidOrd, months = 6, outDir, browser }) {
       window.print = function () { window.__printCalled++; };
       window.close = function () { window.__closeCalled = (window.__closeCalled || 0) + 1; };
     });
+    let page;
     try {
-      const page = await ctx.newPage();
+      page = await ctx.newPage();
       log('나라장터 접속 (첫 화면 로딩에 30초~1분 걸림)');
       await openHome(page);
 
@@ -146,20 +147,32 @@ async function fetchG2B({ bidNo, bidOrd, months = 6, outDir, browser }) {
       if (target.button !== '개찰완료') throw fatal(`개찰결과를 열 수 없습니다. 진행상태: ${target.text}`, 'NOT_OPENED');
       log(`대상: ${target.text}`);
 
-      const clicked = await page.evaluate(no => {
-        const tr = Array.from(document.querySelectorAll('#mf_wfm_container tbody tr')).find(r => r.offsetParent !== null && r.innerText.includes(no));
-        const b = tr && Array.from(tr.querySelectorAll('button')).find(b => b.innerText.trim() === '개찰완료');
-        if (b) b.click();
-        return !!b;
-      }, target.no);
-      if (!clicked) throw new Error('개찰완료 버튼 클릭 실패');
-
-      // 개찰결과 화면
-      await page.waitForSelector(SEL.rsveViewBtn, { timeout: 90000 });
-      await page.waitForTimeout(4000);
+      // [개찰완료] 클릭 → 개찰결과 화면. 클릭이 씹히는 경우가 있어 40초 안에 안 열리면 다시 누른다.
+      let main = {};
+      let shownNo = '';
+      for (let c = 1; c <= 3 && !shownNo.startsWith(bidNo); c++) {
+        await closePopups(page);
+        const clicked = await page.evaluate(no => {
+          const tr = Array.from(document.querySelectorAll('#mf_wfm_container tbody tr')).find(r => r.offsetParent !== null && r.innerText.includes(no));
+          const b = tr && Array.from(tr.querySelectorAll('button')).find(b => b.innerText.trim() === '개찰완료');
+          if (b) b.click();
+          return !!b;
+        }, target.no);
+        if (!clicked && c === 1) throw new Error('개찰완료 버튼 클릭 실패');
+        // 내용 기준 대기: 개찰결과 화면의 입찰공고번호 칸에 요청 번호가 찍히고 [보기] 버튼이 생길 때까지
+        const t0 = Date.now();
+        while (Date.now() - t0 < 40000) {
+          await page.waitForTimeout(2000);
+          const hasView = await page.$(SEL.rsveViewBtn).then(h => !!h).catch(() => false);
+          if (!hasView) continue;
+          main = await page.evaluate(readFieldsInPage, { selector: '#mf_wfm_container', keys: MAIN_KEYS }).catch(() => ({}));
+          shownNo = (main['입찰공고번호'] || '').replace(/\s/g, '');
+          if (shownNo.startsWith(bidNo)) break;
+        }
+        if (!shownNo.startsWith(bidNo)) log(`개찰결과 화면이 열리지 않아 [개찰완료] 다시 클릭 (${c}/3)`);
+      }
+      await page.waitForTimeout(2000);
       await closePopups(page);
-      const main = await page.evaluate(readFieldsInPage, { selector: '#mf_wfm_container', keys: MAIN_KEYS });
-      const shownNo = (main['입찰공고번호'] || '').replace(/\s/g, '');
       if (!shownNo.startsWith(bidNo)) throw new Error(`개찰결과 화면 공고번호 불일치: 요청 ${bidNo}, 화면 ${main['입찰공고번호']}`);
       const ord = (shownNo.match(/-(\d{3})/) || [])[1] || bidOrd || null;
       log(`개찰결과 화면 확인: ${main['입찰공고명']} (${shownNo})`);
@@ -172,7 +185,7 @@ async function fetchG2B({ bidNo, bidOrd, months = 6, outDir, browser }) {
 
       // 예비가격산정결과 팝업 (예정가격)
       await jsClick(page, SEL.rsveViewBtn);
-      await page.waitForSelector(SEL.rsvePopup, { timeout: 60000 });
+      await page.waitForSelector(SEL.rsvePopup, { state: 'attached', timeout: 60000 });
       let rsve = {};
       for (let i = 0; i < 45; i++) {
         rsve = await page.evaluate(readFieldsInPage, { selector: SEL.rsvePopup, keys: RSVE_KEYS });
@@ -217,6 +230,10 @@ async function fetchG2B({ bidNo, bidOrd, months = 6, outDir, browser }) {
         sourceUrl: HOME,
         files,
       };
+    } catch (e) {
+      // 원인 파악용: 실패 순간의 화면을 남긴다
+      if (page && !e.fatal) await page.screenshot({ path: path.join(outDir, `debug_g2b_try${attempt}.png`), fullPage: true }).catch(() => {});
+      throw e;
     } finally {
       await ctx.close().catch(() => {});
     }
