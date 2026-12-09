@@ -239,9 +239,11 @@ async function fetchG2B({ bidNo, bidOrd, bidName, months = 6, outDir, browser })
       const rsvePdf = path.join(outDir, `나라장터_${bidNo}-${ord}_예비가격산정결과(예정가격).pdf`);
       await printWin.pdf({ path: rsvePdf, format: 'A4', landscape: true, printBackground: true });
 
-      const files = [fileInfo(rsvePdf, '예비가격산정결과(예정가격)'), fileInfo(resultPdf, '개찰결과')];
-      files[0].textCheck = verifyPdfText(rsvePdf, [bidNo, plannedPrice.toLocaleString('en-US')]);
-      files[1].textCheck = verifyPdfText(resultPdf, [bidNo]);
+      // 추정금액(공사예정금액) = 시공능력평가액 비교 기준 → 그 근거인 개찰결과 PDF를 첫 번째로
+      const estimatedPrice = toWon(main['공사예정금액(추정금액)']);
+      const files = [fileInfo(resultPdf, '개찰결과(추정금액)'), fileInfo(rsvePdf, '예비가격산정결과(예정가격)')];
+      files[0].textCheck = verifyPdfText(resultPdf, [bidNo, estimatedPrice !== null && estimatedPrice.toLocaleString('en-US')]);
+      files[1].textCheck = verifyPdfText(rsvePdf, [bidNo, plannedPrice.toLocaleString('en-US')]);
       log(`PDF 저장: ${files.map(f => f.path).join(', ')}`);
       return {
         site: 'G2B',
@@ -255,7 +257,7 @@ async function fetchG2B({ bidNo, bidOrd, bidName, months = 6, outDir, browser })
         openedAt: rsve['실제개찰일시'] || main['실제개찰일시'] || null,
         plannedPrice,
         basePrice: toWon(rsve['기초금액']),
-        estimatedPrice: toWon(main['공사예정금액(추정금액)']),
+        estimatedPrice, // 공사예정금액(추정금액): 추정가격+부가세+관급자재 — 시공능력평가액 비교 기준
         matchedBy: givenNo ? 'number' : 'name',
         query,
         raw: { main, rsve, otherRows: rows.filter(r => r !== target).map(r => r.text), nameCandidates },
