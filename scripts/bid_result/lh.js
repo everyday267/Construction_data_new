@@ -11,18 +11,20 @@ async function gotoWithRetry(page, url) {
   return withRetry('LH 접속', 4, () => page.goto(url, { timeout: 45000, waitUntil: 'load' }));
 }
 
-// 목록에서 공고번호로 검색해 fn_dds_open(...) 인자를 가진 행들을 돌려준다
-async function searchList(page, bidNum) {
+const normName = s => (s || '').replace(/\s+/g, '');
+
+// 목록에서 공고번호(또는 공고명)로 검색해 fn_dds_open(...) 인자를 가진 행들을 돌려준다
+async function searchList(page, bidNum, bidName) {
   await gotoWithRetry(page, LIST_URL);
   await page.waitForSelector('form[name="sform"] input[name="s_bidNum"]', { timeout: 30000 });
-  await page.evaluate(({ bidNum, from, to }) => {
+  await page.evaluate(({ bidNum, bidName, from, to }) => {
     const f = document.sform;
-    f.s_bidNum.value = bidNum;
-    f.s_bidnmKor.value = '';
+    f.s_bidNum.value = bidNum || '';
+    f.s_bidnmKor.value = bidNum ? '' : bidName;
     f.s_cstrtnJobGbCd.value = '';
     f.s_openDtm1.value = from;
     f.s_openDtm2.value = to;
-  }, { bidNum, from: todaySlash(-730), to: todaySlash(0) });
+  }, { bidNum, bidName, from: todaySlash(-730), to: todaySlash(0) });
   await Promise.all([
     page.waitForNavigation({ timeout: 60000, waitUntil: 'load' }),
     page.click('form[name="sform"] input.Limage'),
@@ -35,17 +37,34 @@ async function searchList(page, bidNum) {
   }));
 }
 
-async function fetchLH({ bidNum, degree, outDir, browser }) {
-  if (!/^\d{7}$/.test(bidNum)) throw fatal(`LH 공고번호는 숫자 7자리입니다: ${bidNum}`, 'BAD_INPUT');
+async function fetchLH({ bidNum, degree, bidName, outDir, browser }) {
+  if (!bidNum && !bidName) throw fatal('공고번호나 공고명 중 하나는 있어야 합니다', 'BAD_INPUT');
+  if (bidNum && !/^\d{7}$/.test(bidNum)) throw fatal(`LH 공고번호는 숫자 7자리입니다: ${bidNum}`, 'BAD_INPUT');
+  const givenNo = bidNum; // 공고명 검색이면 null — 시도마다 이 값에서 다시 시작
   return withRetry('LH 개찰결과', 3, async () => {
+    bidNum = givenNo;
     const ctx = await newContext(browser);
     try {
       const page = await ctx.newPage();
       let alertMsg = null;
       page.on('dialog', d => { alertMsg = d.message(); d.dismiss().catch(() => {}); });
 
-      log(`LH 목록 검색: ${bidNum}`);
-      const rows = (await searchList(page, bidNum)).filter(r => r.bidNum === bidNum);
+      log(`LH 목록 검색: ${bidNum || bidName}`);
+      const listed = await searchList(page, bidNum, bidName);
+      let nameCandidates = [];
+      if (!bidNum) {
+        // 공고명 검색: 입찰건명(4번째 칸)이 정확히 같은 행 우선, 서로 다른 공고번호가 둘 이상이면 중단
+        const matches = listed.filter(r => normName(r.cells[3]).includes(normName(bidName)));
+        const exact = matches.filter(r => normName(r.cells[3]) === normName(bidName));
+        const pool = exact.length ? exact : matches;
+        nameCandidates = matches.map(r => r.cells.join(' | '));
+        const numbers = [...new Set(pool.map(r => r.bidNum))];
+        if (!numbers.length) throw fatal(`LH 개찰결과 목록에 공고명 '${bidName}'이(가) 없습니다 (최근 2년 개찰분 기준).`, 'NOT_FOUND');
+        if (numbers.length > 1) throw fatal(`공고명 '${bidName}'에 해당하는 공고가 ${numbers.length}건입니다. 공고번호를 지정하세요: ${pool.map(r => r.cells.join(' | ')).join(' / ')}`, 'AMBIGUOUS');
+        bidNum = numbers[0];
+        log(`공고명 → 공고번호 ${bidNum}${exact.length ? ' (공고명 정확히 일치)' : ' (공고명 부분 일치)'}`);
+      }
+      const rows = listed.filter(r => r.bidNum === bidNum);
       if (!rows.length) throw fatal(`LH 개찰결과 목록에 공고번호 ${bidNum}이(가) 없습니다 (최근 2년 개찰분 기준).`, 'NOT_FOUND');
       let row;
       if (degree) {
@@ -104,7 +123,9 @@ async function fetchLH({ bidNum, degree, outDir, browser }) {
         plannedPrice,
         basePrice: toWon(f['기초금액']),
         designPrice: toWon(f['설계가격']),
-        raw: f,
+        matchedBy: givenNo ? 'number' : 'name',
+        query: givenNo || bidName,
+        raw: { ...f, otherRows: rows.filter(r => r !== row).map(r => r.cells.join(' | ')), nameCandidates },
         sourceUrl: LIST_URL,
         files: [info],
       };

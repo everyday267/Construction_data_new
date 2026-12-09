@@ -4,7 +4,9 @@
 // 사용법:
 //   node scripts/bid_result/fetch_bid_result.js lh  2604209            [--degree 00]
 //   node scripts/bid_result/fetch_bid_result.js g2b R26BK01883284      [--ord 000] [--months 6]
+//   node scripts/bid_result/fetch_bid_result.js g2b --name "고양탄현 A-3BL 아파트 건설공사 2공구"
 //   (공고번호에 차수를 붙여도 됨: 2604209-00, R26BK01883284-000)
+//   --name: 공고명으로 검색. 서로 다른 공고가 둘 이상 걸리면 고르지 않고 종료코드 2(AMBIGUOUS)로 후보를 돌려준다.
 //   공통 옵션: --out <폴더>  (기본: data/bid_result/<사이트>_<공고번호>_<시각>/)
 //
 // 출력:
@@ -37,6 +39,7 @@ function parseArgs(argv) {
 function usage(msg) {
   if (msg) console.error(msg);
   console.error('사용법: node scripts/bid_result/fetch_bid_result.js <lh|g2b> <공고번호[-차수]> [--degree 00|--ord 000] [--months 1|3|6] [--out 폴더]');
+  console.error('       node scripts/bid_result/fetch_bid_result.js <lh|g2b> --name "공고명" [...]');
   process.exit(2);
 }
 
@@ -44,11 +47,13 @@ function usage(msg) {
   const { pos, opt } = parseArgs(process.argv.slice(2));
   const site = (pos[0] || '').toLowerCase();
   const rawNo = (pos[1] || '').trim().toUpperCase();
-  if (!['lh', 'g2b'].includes(site) || !rawNo) usage();
-  const [no, ordFromNo] = rawNo.split('-');
+  const name = opt.name && opt.name !== 'true' ? opt.name.trim() : null;
+  if (!['lh', 'g2b'].includes(site) || (!rawNo && !name)) usage();
+  const [no, ordFromNo] = rawNo ? rawNo.split('-') : [null, null];
+  const label = (no || name).replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 40);
 
   const stamp = new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 19).replace(/[-:T]/g, '').replace(/^(\d{8})/, '$1_');
-  const outDir = path.resolve(opt.out || path.join(__dirname, '..', '..', 'data', 'bid_result', `${site}_${no}_${stamp}`));
+  const outDir = path.resolve(opt.out || path.join(__dirname, '..', '..', 'data', 'bid_result', `${site}_${label}_${stamp}`));
   fs.mkdirSync(outDir, { recursive: true });
 
   const browser = await chromium.launch();
@@ -56,19 +61,19 @@ function usage(msg) {
   let exitCode = 0;
   try {
     if (site === 'lh') {
-      result = await fetchLH({ bidNum: no, degree: opt.degree || ordFromNo, outDir, browser });
+      result = await fetchLH({ bidNum: no, degree: opt.degree || ordFromNo, bidName: name, outDir, browser });
     } else {
       const months = Number(opt.months || 6);
       if (![1, 3, 6].includes(months)) usage('--months 는 1, 3, 6 중 하나');
-      result = await fetchG2B({ bidNo: no, bidOrd: opt.ord || ordFromNo, months, outDir, browser });
+      result = await fetchG2B({ bidNo: no, bidOrd: opt.ord || ordFromNo, bidName: name, months, outDir, browser });
     }
     result.ok = true;
     result.fetchedAt = new Date().toISOString();
     result.outDir = outDir;
   } catch (e) {
     const code = e.code || 'ERROR';
-    exitCode = ['BAD_INPUT', 'NOT_FOUND'].includes(code) ? 2 : ['FAILED_BID', 'NOT_PUBLIC', 'NOT_OPENED', 'SITE_ALERT'].includes(code) ? 3 : 1;
-    result = { ok: false, site: site.toUpperCase(), bidNo: no, errorCode: code, error: String(e.message || e).split('\n')[0], outDir };
+    exitCode = ['BAD_INPUT', 'NOT_FOUND', 'AMBIGUOUS'].includes(code) ? 2 : ['FAILED_BID', 'NOT_PUBLIC', 'NOT_OPENED', 'SITE_ALERT'].includes(code) ? 3 : 1;
+    result = { ok: false, site: site.toUpperCase(), bidNo: no, query: no || name, errorCode: code, error: String(e.message || e).split('\n')[0], outDir };
     log(`실패: ${result.error}`);
   } finally {
     await browser.close().catch(() => {});

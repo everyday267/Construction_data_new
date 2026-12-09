@@ -62,11 +62,15 @@ node scripts/bid_result/fetch_bid_result.js lh  2604209                 # 차수
 node scripts/bid_result/fetch_bid_result.js lh  2604209-01              # 차수 지정
 node scripts/bid_result/fetch_bid_result.js g2b R26BK01883284           # 최근 6개월 개찰분에서 검색
 node scripts/bid_result/fetch_bid_result.js g2b R26BK01883284-000 --months 3 --out ./out
+node scripts/bid_result/fetch_bid_result.js g2b --name "고양탄현 A-3BL 아파트 건설공사 2공구"   # 공고명 검색
+node scripts/bid_result/fetch_bid_result.js lh  --name "남양주진접2 A-1BL 아파트 가스시설공사"
 ```
+
+- `--name`: 사이트 검색 화면의 공고명 칸으로 검색한다. 공고명이 정확히 같은 행을 우선하고, 서로 다른 공고번호가 둘 이상 걸리면 고르지 않고 `AMBIGUOUS`(종료코드 2)로 후보 목록을 돌려준다. 결과 JSON의 `matchedBy`가 `name`/`number`, `raw.nameCandidates`에 공고명 부분 일치 행.
 
 - 기본 저장 폴더: `data/bid_result/<사이트>_<공고번호>_<날짜_시각>/` (git 미추적) — PDF + `result.json`
 - stdout 결과 JSON 주요 필드: `ok`, `site`, `bidNo`, `bidOrd`, `title`, `openedAt`, **`plannedPrice`**(예정가격, 원), `basePrice`, `designPrice`(LH), `agency`/`demandAgency`(나라장터), `files[]`(`path`, `name`, `sha256`, `textCheck`)
-- 종료코드: `0` 성공 / `2` 공고 없음·입력 오류 / `3` 유찰·비공개·미개찰 / `1` 기타(네트워크 등 — 다시 실행)
+- 종료코드: `0` 성공 / `2` 공고 없음·입력 오류·공고명 후보 여러 건 / `3` 유찰·비공개·미개찰 / `1` 기타(네트워크 등 — 다시 실행)
 - 네트워크가 불안정해 단계별로 재시도한다(첫 화면 4회, 전체 흐름 3회). 공고 없음·유찰처럼 다시 해도 같은 결과는 재시도하지 않는다.
 
 ## 4. 환경 요건

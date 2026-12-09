@@ -12,6 +12,7 @@ const SEL = {
   gnbBid: '#mf_wfm_gnb_wfm_gnbMenu_genDepth1_1_btn_menuLvl1',              // 상단 메뉴 [입찰]
   menuOpeningResult: '#mf_wfm_gnb_wfm_gnbMenu_genDepth1_1_genDepth2_4_genDepth3_0_btn_menuLvl3_span', // 개찰결과분류조회
   bidNoInput: '#mf_wfm_container_ibxBidPbancNo',
+  bidNameInput: '#mf_wfm_container input[title="공고명"]',
   searchBtn: '#mf_wfm_container_btnS0001',
   printBtn: '#mf_wfm_cntsHeader_btnPrint',
   rsveViewBtn: '#mf_wfm_container_godsBtnRsvePrce',                        // 복수예비가격 및 예정가격 [보기]
@@ -85,9 +86,16 @@ async function clickPeriod(page, months) {
   else log(`개찰일자 기간: ${label} (시작일 ${from})`);
 }
 
-async function fetchG2B({ bidNo, bidOrd, months = 6, outDir, browser }) {
-  if (!/^R\d{2}[A-Z]{2}\d{8}$/.test(bidNo)) throw fatal(`나라장터 입찰공고번호 형식이 아닙니다 (예: R26BK01883284): ${bidNo}`, 'BAD_INPUT');
+// 공고명 비교용: 공백 제거
+const normName = s => (s || '').replace(/\s+/g, '');
+
+async function fetchG2B({ bidNo, bidOrd, bidName, months = 6, outDir, browser }) {
+  if (!bidNo && !bidName) throw fatal('공고번호나 공고명 중 하나는 있어야 합니다', 'BAD_INPUT');
+  if (bidNo && !/^R\d{2}[A-Z]{2}\d{8}$/.test(bidNo)) throw fatal(`나라장터 입찰공고번호 형식이 아닙니다 (예: R26BK01883284): ${bidNo}`, 'BAD_INPUT');
+  const query = bidNo || bidName;
+  const givenNo = bidNo; // 공고명 검색이면 null — 시도마다 이 값에서 다시 시작
   return withRetry('나라장터 개찰결과', 3, async attempt => {
+    bidNo = givenNo;
     const ctx = await newContext(browser);
     // 인쇄창 대신 PDF로 저장하기 위해 print/close 를 가로챈다 (팝업 인쇄용 새 창 포함)
     await ctx.addInitScript(() => {
@@ -109,10 +117,12 @@ async function fetchG2B({ bidNo, bidOrd, months = 6, outDir, browser }) {
       await closePopups(page);
       await page.waitForTimeout(1500);
       await clickPeriod(page, months);
-      await page.fill(SEL.bidNoInput, bidNo);
-      await page.$eval(SEL.bidNoInput, el => { el.dispatchEvent(new Event('change', { bubbles: true })); el.blur(); });
-      const typed = await page.inputValue(SEL.bidNoInput);
-      if (typed !== bidNo) throw new Error(`공고번호 입력 실패 (입력칸 값: ${typed})`);
+      const inputSel = bidNo ? SEL.bidNoInput : SEL.bidNameInput;
+      await page.fill(inputSel, query);
+      await page.$eval(inputSel, el => { el.dispatchEvent(new Event('change', { bubbles: true })); el.blur(); });
+      const typed = await page.inputValue(inputSel);
+      if (typed !== query) throw new Error(`${bidNo ? '공고번호' : '공고명'} 입력 실패 (입력칸 값: ${typed})`);
+      log(`${bidNo ? '공고번호' : '공고명'}으로 검색: ${query}`);
       await jsClick(page, SEL.searchBtn);
 
       // 검색 직후엔 이전(빈) 목록의 "데이터가 없음"이 잠시 남아 있으므로, 없음 판정은 8초 이상 지난 뒤에만 한다
@@ -120,26 +130,46 @@ async function fetchG2B({ bidNo, bidOrd, months = 6, outDir, browser }) {
       const t0 = Date.now();
       while (Date.now() - t0 < 60000) {
         await page.waitForTimeout(1500);
-        const st = await page.evaluate(bid => {
+        const st = await page.evaluate(key => {
           const busy = Array.from(document.querySelectorAll('[id^="___processbar"]')).some(e => e.offsetParent !== null);
           if (busy) return 'busy';
           const rows = Array.from(document.querySelectorAll('#mf_wfm_container tbody tr')).filter(r => r.offsetParent !== null);
-          if (rows.some(r => r.innerText.includes(bid))) return 'found';
+          if (rows.some(r => r.innerText.replace(/\s+/g, '').includes(key))) return 'found';
           if (/데이터가 없/.test(document.getElementById('mf_wfm_container').innerText)) return 'empty';
           return 'wait';
-        }, bidNo).catch(() => 'wait');
+        }, normName(query)).catch(() => 'wait');
         if (st === 'found') { found = st; break; }
         if (st === 'empty' && Date.now() - t0 > 8000) { found = st; break; }
       }
       if (found !== 'found') {
-        if (found === 'empty') throw fatal(`나라장터 개찰결과에 ${bidNo}이(가) 없습니다 (최근 ${months}개월 개찰분, 실공고 기준). 개찰 전이거나 기간 밖일 수 있습니다.`, 'NOT_FOUND');
+        if (found === 'empty') throw fatal(`나라장터 개찰결과에 '${query}'이(가) 없습니다 (최근 ${months}개월 개찰분, 실공고 기준). 개찰 전이거나 기간 밖일 수 있습니다.`, 'NOT_FOUND');
         throw new Error('검색 결과 대기 시간 초과');
       }
       await page.waitForTimeout(1000);
 
-      const rows = await page.evaluate(bid => Array.from(document.querySelectorAll('#mf_wfm_container tbody tr'))
-        .filter(r => r.offsetParent !== null && r.innerText.includes(bid))
-        .map((r, i) => ({ i, text: r.innerText.replace(/\s+/g, ' ').trim(), no: (r.innerText.match(/R\d{2}[A-Z]{2}\d{8}-\d{3}/) || [])[0] || null, button: (Array.from(r.querySelectorAll('button')).map(b => b.innerText.trim()).filter(Boolean)[0]) || null })), bidNo);
+      // 검색 결과 행 전체 (셀 단위)
+      const allRows = await page.evaluate(() => Array.from(document.querySelectorAll('#mf_wfm_container tbody tr'))
+        .filter(r => r.offsetParent !== null && /R\d{2}[A-Z]{2}\d{8}-\d{3}/.test(r.innerText))
+        .map(r => ({
+          text: r.innerText.replace(/\s+/g, ' ').trim(),
+          no: (r.innerText.match(/R\d{2}[A-Z]{2}\d{8}-\d{3}/) || [])[0],
+          cells: Array.from(r.querySelectorAll('td')).map(td => td.innerText.replace(/\s+/g, ' ').trim()).filter(Boolean),
+          button: (Array.from(r.querySelectorAll('button')).map(b => b.innerText.trim()).filter(Boolean)[0]) || null,
+        })));
+      let nameCandidates = [];
+      if (!bidNo) {
+        // 공고명 검색: 정확히 같은 공고명 우선, 서로 다른 공고번호가 둘 이상이면 고르지 않고 중단
+        const matches = allRows.filter(r => normName(r.text).includes(normName(bidName)));
+        const exact = matches.filter(r => r.cells.some(c => normName(c) === normName(bidName)));
+        const pool = exact.length ? exact : matches;
+        nameCandidates = matches.map(r => r.text);
+        const numbers = [...new Set(pool.map(r => r.no.split('-')[0]))];
+        if (!numbers.length) throw fatal(`공고명 '${bidName}'과(와) 맞는 행이 없습니다. 검색된 행: ${allRows.map(r => r.text).join(' / ') || '없음'}`, 'NOT_FOUND');
+        if (numbers.length > 1) throw fatal(`공고명 '${bidName}'에 해당하는 공고가 ${numbers.length}건입니다. 공고번호를 지정하세요: ${pool.map(r => r.text).join(' / ')}`, 'AMBIGUOUS');
+        bidNo = numbers[0];
+        log(`공고명 → 공고번호 ${bidNo}${exact.length ? ' (공고명 정확히 일치)' : ' (공고명 부분 일치)'}`);
+      }
+      const rows = allRows.filter(r => r.no.startsWith(bidNo + '-')).map((r, i) => ({ i, ...r }));
       let candidates = rows;
       if (bidOrd) candidates = rows.filter(r => r.no === `${bidNo}-${bidOrd}`);
       if (!candidates.length) throw fatal(`${bidNo}-${bidOrd} 행이 없습니다. 검색된 행: ${rows.map(r => r.no).join(', ')}`, 'NOT_FOUND');
@@ -226,7 +256,9 @@ async function fetchG2B({ bidNo, bidOrd, months = 6, outDir, browser }) {
         plannedPrice,
         basePrice: toWon(rsve['기초금액']),
         estimatedPrice: toWon(main['공사예정금액(추정금액)']),
-        raw: { main, rsve, otherRows: rows.filter(r => r !== target).map(r => r.text) },
+        matchedBy: givenNo ? 'number' : 'name',
+        query,
+        raw: { main, rsve, otherRows: rows.filter(r => r !== target).map(r => r.text), nameCandidates },
         sourceUrl: HOME,
         files,
       };
