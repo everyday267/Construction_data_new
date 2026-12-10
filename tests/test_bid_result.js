@@ -128,4 +128,12 @@ test('capture_capability_html auto-detects trades via --auto-sub and --notice-te
   assert.equal(cfg2.error, undefined);
   assert.deepEqual(cfg2.subs, ['기계설비·가스공사업']);
   assert.equal(cfg2.tradeDetection.confidence, 'low');
+  assert.equal(cfg2.contractType, 'standalone');
+
+  const cfg3 = cap.resolveOptions(
+    cap.parseArgs(['--company', '삼성물산:60', '--company', '현대건설:40', '--sub', '토목건축']),
+    ROOT
+  );
+  assert.equal(cfg3.error, undefined);
+  assert.equal(cfg3.contractType, 'jv');
 });

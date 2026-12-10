@@ -114,7 +114,8 @@ function resolveOptions(opt, rootDir = ROOT) {
     return { error: `조회기 HTML 파일을 찾지 못했습니다: ${opt.html || '(루트 *_v5.html)'}` };
   }
 
-  const companies = (opt.company || []).map(stripShareSuffix).filter(Boolean);
+  const rawCompanies = (opt.company || []).map(s => String(s || '').trim()).filter(Boolean);
+  const companies = rawCompanies.map(stripShareSuffix).filter(Boolean);
   let subs = (opt.sub || []).map(s => s.trim()).filter(Boolean);
   let bid = null;
   let bidJsonDir = null;
@@ -124,8 +125,20 @@ function resolveOptions(opt, rootDir = ROOT) {
     bid = JSON.parse(fs.readFileSync(bp, 'utf-8'));
     if (!bid.ok) return { error: `실패한 개찰결과 JSON입니다: ${bid.error || 'unknown'}` };
     bidJsonDir = path.dirname(bp);
-    if (!companies.length && bid.winner) companies.push(stripShareSuffix(bid.winner));
+    if (!companies.length && bid.winner) {
+      rawCompanies.push(String(bid.winner).trim());
+      companies.push(stripShareSuffix(bid.winner));
+    }
   }
+
+  const contractTypeOpt = (opt['contract-type'] || 'auto').toLowerCase();
+  if (!['auto', 'standalone', 'jv'].includes(contractTypeOpt)) {
+    return { error: `--contract-type 은 auto, standalone, jv 중 하나여야 합니다: ${contractTypeOpt}` };
+  }
+  const hasShare = rawCompanies.some(s => /:\d+(?:\.\d+)?%?$/.test(s));
+  const contractType = contractTypeOpt === 'auto'
+    ? ((companies.length > 1 || hasShare) ? 'jv' : 'standalone')
+    : contractTypeOpt;
 
   let tradeDetection = null;
   const shouldAuto = !!opt['auto-sub']
@@ -185,6 +198,8 @@ function resolveOptions(opt, rootDir = ROOT) {
     format,
     htmlFile,
     companies,
+    companySpecs: rawCompanies,
+    contractType,
     subs,
     tradeDetection,
     bid,
@@ -264,6 +279,14 @@ async function captureHtml(cfg) {
       const noStr = cfg.bid.bidOrd ? `${cfg.bid.bidNo}-${cfg.bid.bidOrd}` : cfg.bid.bidNo;
       bannerLines.push(`공고: ${cfg.bid.title || '-'} (${cfg.bid.siteName || cfg.bid.site} ${noStr})`);
     }
+    if (cfg.companies.length) {
+      const typeLabel = cfg.contractType === 'jv' ? '공동수급(JV)' : '단독이행';
+      const formattedMembers = (cfg.companySpecs || cfg.companies).map(s => {
+        const m = String(s).match(/^(.*?):(\d+(?:\.\d+)?)%?$/);
+        return m ? `${m[1].trim()}(${m[2]}%)` : s;
+      });
+      bannerLines.push(`이행방식: ${typeLabel} (${cfg.companies.length}개사: ${formattedMembers.join(', ')})`);
+    }
     if (cfg.basisWon !== null) {
       bannerLines.push(
         `비교 기준 (${cfg.basisLabel}): ${cfg.basisWon.toLocaleString('ko-KR')}원 (${Math.round(cfg.basisWon / 1_000_000).toLocaleString('ko-KR')} 백만원)`
@@ -334,6 +357,7 @@ async function captureHtml(cfg) {
     const result = {
       ok: true,
       htmlFile: cfg.htmlFile,
+      contractType: cfg.contractType,
       companies: cfg.companies,
       selectedSubs,
       unmatchedSubs,
