@@ -257,7 +257,9 @@ async function fetchG2B({ bidNo, bidOrd, bidName, months = 6, outDir, browser })
         openedAt: rsve['실제개찰일시'] || main['실제개찰일시'] || null,
         plannedPrice,
         basePrice: toWon(rsve['기초금액']),
-        estimatedPrice, // 공사예정금액(추정금액): 추정가격+부가세+관급자재 — 시공능력평가액 비교 기준
+        estimatedPrice, // 공사예정금액(추정금액): 추정가격+부가세+관급자재
+        // 시공능력평가액 비교 기준: 나라장터는 추정금액(공사예정금액) (계약법 시행규칙 제25조②)
+        basis: { label: '추정금액', amount: estimatedPrice },
         matchedBy: givenNo ? 'number' : 'name',
         query,
         raw: { main, rsve, otherRows: rows.filter(r => r !== target).map(r => r.text), nameCandidates },

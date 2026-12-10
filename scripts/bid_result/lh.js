@@ -121,6 +121,8 @@ async function fetchLH({ bidNum, degree, bidName, outDir, browser }) {
         category: row.cells[1] || null,
         openedAt: f['개찰일시'] || null,
         plannedPrice,
+        // 시공능력평가액 비교 기준: LH는 개찰결과 예정가격 (부서 업무관행, 2026-12-10 결정)
+        basis: { label: '예정가격', amount: plannedPrice },
         basePrice: toWon(f['기초금액']),
         designPrice: toWon(f['설계가격']),
         matchedBy: givenNo ? 'number' : 'name',
