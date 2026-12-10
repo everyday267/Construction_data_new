@@ -130,8 +130,33 @@ class TestCheckCapability(unittest.TestCase):
             )
             out = json.loads(proc.stdout)
             self.assertEqual(out["meta"]["basisLabel"], "예정가격")
+            self.assertEqual(out["summary"]["contractType"], "standalone")
+            self.assertTrue(any("대표사/낙찰자 1곳" in w for w in out["summary"]["warnings"]))
             self.assertEqual(out["companies"][0]["count"], 1)
             self.assertTrue(out["companies"][0]["rows"][0]["standalone"]["pass"])
+
+    def test_jv_and_standalone_summary(self):
+        # 2개사 공동수급 (지분 60% + 40% = 100%, 기준금액 20조원)
+        c1 = check_capability.evaluate_company(self.sample_records, "삼성물산", 20_000_000_000_000, share_pct=60, subs=["토목건축"])
+        c2 = check_capability.evaluate_company(self.sample_records, "현대건설", 20_000_000_000_000, share_pct=40, subs=["토목건축"])
+        s = check_capability.summarize_contract([c1, c2], 20_000_000_000_000)
+        self.assertEqual(s["contractType"], "jv")
+        self.assertEqual(s["warnings"], [])
+        self.assertEqual(s["bySub"][0]["standalonePass"], 1)
+        self.assertEqual(s["bySub"][0]["standaloneFail"], 1)
+        self.assertEqual(s["bySub"][0]["sharePass"], 2)
+        self.assertEqual(s["bySub"][0]["combinedReference"]["totalAmtMillion"], 34878471 + 18271436)
+        self.assertTrue(s["bySub"][0]["combinedReference"]["pass"])
+
+        # 지분율 합계 != 100% 경고 검증
+        c2_bad = check_capability.evaluate_company(self.sample_records, "현대건설", 20_000_000_000_000, share_pct=30, subs=["토목건축"])
+        s_bad = check_capability.summarize_contract([c1, c2_bad], 20_000_000_000_000)
+        self.assertTrue(any("90%" in w for w in s_bad["warnings"]))
+
+        # 단독이행
+        c_only = check_capability.evaluate_company(self.sample_records, "삼성물산", 20_000_000_000_000, subs=["토목건축"])
+        s_only = check_capability.summarize_contract([c_only], 20_000_000_000_000)
+        self.assertEqual(s_only["contractType"], "standalone")
 
 
 class TestDatasetMapSync(unittest.TestCase):

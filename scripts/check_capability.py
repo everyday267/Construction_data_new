@@ -149,13 +149,100 @@ def fmt_judge(ev):
     return f"{mark} ({ev['ratio']:.2f}배, {sign}{ev['diffMillion']:,})"
 
 
+def summarize_contract(company_reports, basis_won, contract_type="auto", used_bid_winner=False):
+    """단독이행 / 공동수급(JV) 이행방식 판정 및 구성원 전체 요약(공종별 충족 현황·지분 합계 검증·합산 참고)."""
+    n = len(company_reports)
+    shares = [c["sharePct"] for c in company_reports]
+    has_any_share = any(s is not None for s in shares)
+    if contract_type == "auto":
+        resolved = "jv" if (n > 1 or has_any_share) else "standalone"
+    else:
+        resolved = contract_type
+
+    warnings = []
+    if used_bid_winner:
+        warnings.append("개찰결과 대표사/낙찰자 1곳 기준 조회입니다. 공동수급체인 경우 모든 구성원을 --company로 함께 지정하세요.")
+    if resolved == "jv":
+        if n == 1:
+            warnings.append("공동수급(JV)으로 지정되었으나 검토 업체가 1개뿐입니다. 나머지 공동수급체 구성원을 모두 입력하세요.")
+        if has_any_share:
+            missing_share = [c["query"] for c in company_reports if c["sharePct"] is None]
+            if missing_share:
+                warnings.append(f"지분율이 입력되지 않은 구성원이 있습니다: {', '.join(missing_share)}")
+            else:
+                total_share = round(sum(shares), 4)
+                if abs(total_share - 100.0) > 0.01:
+                    warnings.append(f"입력된 공동수급 지분율 합계가 {total_share:g}%입니다 (100% 여부 확인 필요).")
+
+    # 공종별 구성원 전체 요약 (동명이사가 없는 단일 매칭 기준)
+    basis_m = basis_won / 1_000_000 if basis_won is not None else None
+    all_subs = []
+    for c in company_reports:
+        for row in c["rows"]:
+            if row["sub"] not in all_subs:
+                all_subs.append(row["sub"])
+
+    by_sub = []
+    for sub in all_subs:
+        member_rows = []
+        ambiguous = False
+        for c in company_reports:
+            sub_rows = [r for r in c["rows"] if r["sub"] == sub]
+            if len(sub_rows) > 1:
+                ambiguous = True
+            member_rows.append((c, sub_rows[0] if len(sub_rows) == 1 else None, len(sub_rows)))
+        matched_count = sum(1 for _, r, cnt in member_rows if cnt >= 1)
+        standalone_pass = sum(1 for _, r, _ in member_rows if r and r["standalone"] and r["standalone"]["pass"])
+        standalone_fail = sum(1 for _, r, _ in member_rows if r and r["standalone"] and not r["standalone"]["pass"])
+        share_pass = sum(1 for _, r, _ in member_rows if r and r["shareEval"] and r["shareEval"]["pass"])
+        share_fail = sum(1 for _, r, _ in member_rows if r and r["shareEval"] and not r["shareEval"]["pass"])
+
+        # 참고용 합산액: 모든 구성원이 해당 공종에 유일 매칭되었을 때만 산출
+        combined = None
+        if resolved == "jv" and not ambiguous and all(r is not None and r["amtMillion"] is not None for _, r, _ in member_rows):
+            total_amt = sum(r["amtMillion"] for _, r, _ in member_rows)
+            combined = {"totalAmtMillion": total_amt}
+            if basis_m and basis_m > 0:
+                combined["pass"] = total_amt >= basis_m
+                combined["ratio"] = round(total_amt / basis_m, 2)
+                combined["diffMillion"] = round(total_amt - basis_m)
+
+        by_sub.append({
+            "sub": sub,
+            "memberCount": n,
+            "matchedCount": matched_count,
+            "ambiguous": ambiguous,
+            "standalonePass": standalone_pass,
+            "standaloneFail": standalone_fail,
+            "sharePass": share_pass,
+            "shareFail": share_fail,
+            "combinedReference": combined,
+        })
+
+    return {
+        "contractType": resolved,
+        "contractTypeLabel": "공동수급(JV)" if resolved == "jv" else "단독이행",
+        "memberCount": n,
+        "totalSharePct": round(sum(s for s in shares if s is not None), 4) if has_any_share else None,
+        "bySub": by_sub,
+        "warnings": warnings,
+    }
+
+
 def render_markdown(report):
     lines = []
     meta = report["meta"]
+    summary = report.get("summary") or {}
     lines.append("### 시공능력평가액 대조 결과")
     if meta.get("title"):
         bid_ref = f"{meta.get('siteName', '')} {meta.get('bidNo', '')}".strip()
         lines.append(f"- **공고**: {meta['title']}" + (f" ({bid_ref})" if bid_ref else ""))
+    if summary.get("contractTypeLabel"):
+        member_names = ", ".join(
+            f"{c['query']}({c['sharePct']:g}%)" if c["sharePct"] is not None else c["query"]
+            for c in report["companies"]
+        )
+        lines.append(f"- **이행방식**: {summary['contractTypeLabel']} ({summary['memberCount']}개사: {member_names})")
     if meta.get("basisWon") is not None:
         lines.append(
             f"- **비교 기준 ({meta['basisLabel']})**: {meta['basisWon']:,}원 "
@@ -177,6 +264,29 @@ def render_markdown(report):
     elif td and td.get("warnings"):
         for w in td["warnings"]:
             lines.append(f"- ⚠ {w}")
+    for w in summary.get("warnings") or []:
+        lines.append(f"- ⚠ {w}")
+
+    # 공동수급(2개사 이상)일 때 공종별 전체 구성원 요약 표시
+    if summary.get("contractType") == "jv" and summary.get("bySub"):
+        lines.append("")
+        lines.append("#### 공동수급 구성원 전체 요약")
+        for s in summary["bySub"]:
+            parts = [f"매칭 {s['matchedCount']}/{s['memberCount']}개사"]
+            if s["standalonePass"] + s["standaloneFail"] > 0:
+                parts.append(f"기준금액 단독충족 {s['standalonePass']}/{s['memberCount']}개사")
+            if s["sharePass"] + s["shareFail"] > 0:
+                parts.append(f"지분금액 충족 {s['sharePass']}/{s['memberCount']}개사")
+            if s["combinedReference"]:
+                cb = s["combinedReference"]
+                c_txt = f"구성원 단순합산(참고) {cb['totalAmtMillion']:,}백만원"
+                if "ratio" in cb:
+                    c_txt += f" ({'충족' if cb['pass'] else '미달'}, {cb['ratio']:.2f}배)"
+                parts.append(c_txt)
+            elif s["ambiguous"]:
+                parts.append("동명이사 확인 필요로 합산 생략")
+            lines.append(f"- **{s['sub']}**: " + " · ".join(parts))
+
     lines.append("")
 
     for comp in report["companies"]:
@@ -216,9 +326,12 @@ def render_markdown(report):
 def render_text(report):
     lines = []
     meta = report["meta"]
+    summary = report.get("summary") or {}
     lines.append("[시공능력평가액 대조 결과]")
     if meta.get("title"):
         lines.append(f"공고: {meta['title']} ({meta.get('siteName', '')} {meta.get('bidNo', '')})".strip())
+    if summary.get("contractTypeLabel"):
+        lines.append(f"이행방식: {summary['contractTypeLabel']} ({summary['memberCount']}개사)")
     if meta.get("basisWon") is not None:
         lines.append(f"비교 기준({meta['basisLabel']}): {meta['basisWon']:,}원 ({round(meta['basisWon'] / 1_000_000):,} 백만원)")
     td = meta.get("tradeDetection")
@@ -226,6 +339,8 @@ def render_text(report):
         lines.append("자동 판별 공종: " + ", ".join(f"{t['sub']}({t['sourceLabel']})" for t in td["trades"]))
         for w in td.get("warnings") or []:
             lines.append(f"  ! {w}")
+    for w in summary.get("warnings") or []:
+        lines.append(f"  ! {w}")
     for comp in report["companies"]:
         share_tag = f" [지분 {comp['sharePct']:g}%]" if comp["sharePct"] is not None else ""
         lines.append(f"\n■ {comp['query']}{share_tag}")
@@ -253,6 +368,7 @@ def main():
     ap.add_argument("--amount-m", type=float, help="직접 지정 기준금액 (백만원 단위)")
     ap.add_argument("--basis-label", default=None, help="기준금액 라벨 (기본: 추정금액/예정가격/기준금액)")
     ap.add_argument("--company", action="append", default=[], help="검토 업체명 (지분율 선택: '업체명:60'). 여러 번 지정 가능")
+    ap.add_argument("--contract-type", choices=["auto", "standalone", "jv"], default="auto", help="이행방식 표기 (기본: auto — 2개사 이상 또는 지분 지정 시 공동수급)")
     ap.add_argument("--sub", action="append", default=[], help="공종(대분류/중분류) 부분 일치 필터. 여러 번 지정 가능")
     ap.add_argument("--auto-sub", action="store_true", help="상세공고·붙임파일·공고명에서 공종 자동 판별 (detect_trade.py)")
     ap.add_argument("--notice-text", action="append", default=[], help="입찰공고 상세 화면 텍스트(업종제한 등) — 지정 시 자동 판별 활성")
@@ -266,6 +382,7 @@ def main():
 
     meta = {"siteName": None, "bidNo": None, "title": args.title, "basisLabel": "기준금액", "basisWon": None, "subs": list(args.sub), "tradeDetection": None}
     companies_input = list(args.company)
+    used_bid_winner = False
     bid = None
 
     if args.bid_json:
@@ -283,6 +400,7 @@ def main():
             meta["basisLabel"] = basis.get("label") or "기준금액"
         if not companies_input and bid.get("winner"):
             companies_input.append(bid["winner"])
+            used_bid_winner = True
 
     if args.amount is not None:
         meta["basisWon"] = round(args.amount)
@@ -293,7 +411,7 @@ def main():
         meta["basisLabel"] = args.basis_label
 
     if not companies_input:
-        raise SystemExit("오류: --company로 검토할 업체명을 1개 이상 지정하세요 (또는 winner가 포함된 --bid-json 사용)")
+        raise SystemExit("오류: --company로 검토할 업체명을 1개 이상 지정하세요 (공동수급 시 모든 구성원 지정)")
 
     subs_to_use = list(args.sub)
     should_auto = args.auto_sub or bool(args.notice_text or args.notice_file or args.attachment)
@@ -322,7 +440,13 @@ def main():
             evaluate_company(records, cname, meta["basisWon"], share_pct=share_pct, subs=subs_to_use, exact_only=args.exact)
         )
 
-    report = {"meta": meta, "companies": company_reports}
+    summary = summarize_contract(
+        company_reports,
+        meta["basisWon"],
+        contract_type=args.contract_type,
+        used_bid_winner=used_bid_winner,
+    )
+    report = {"meta": meta, "summary": summary, "companies": company_reports}
     if args.format == "json":
         print(json.dumps(report, ensure_ascii=False, indent=2))
     elif args.format == "text":
