@@ -1,0 +1,84 @@
+#!/usr/bin/env node
+// 개찰결과 PDF 수집기 (LH e-Bid · 나라장터) — API 없이 사이트 화면의 [인쇄] 결과를 PDF로 받는다.
+//
+// 사용법:
+//   node scripts/bid_result/fetch_bid_result.js lh  2604209            [--degree 00]
+//   node scripts/bid_result/fetch_bid_result.js g2b R26BK01883284      [--ord 000] [--months 6]
+//   node scripts/bid_result/fetch_bid_result.js g2b --name "고양탄현 A-3BL 아파트 건설공사 2공구"
+//   (공고번호에 차수를 붙여도 됨: 2604209-00, R26BK01883284-000)
+//   --name: 공고명으로 검색. 서로 다른 공고가 둘 이상 걸리면 고르지 않고 종료코드 2(AMBIGUOUS)로 후보를 돌려준다.
+//   공통 옵션: --out <폴더>  (기본: data/bid_result/<사이트>_<공고번호>_<시각>/)
+//
+// 출력:
+//   stdout  → 결과 JSON 한 덩어리 (예정가격, 공고명, PDF 경로·sha256 등). 진행 로그는 stderr.
+//   폴더    → PDF 파일 + result.json
+// 종료코드: 0 성공 / 2 공고 없음·입력 오류 / 3 유찰·비공개·미개찰 / 1 기타 오류(네트워크 등)
+//
+// 필요: Node.js + playwright(Chromium). 네트워크: ebid.lh.or.kr / www.g2b.go.kr, sso.g2b.go.kr
+const fs = require('fs');
+const path = require('path');
+const { chromium } = require('playwright');
+const { log } = require('./common');
+const { fetchLH } = require('./lh');
+const { fetchG2B } = require('./g2b');
+
+function parseArgs(argv) {
+  const pos = [];
+  const opt = {};
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a.startsWith('--')) {
+      const k = a.slice(2);
+      const v = argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[++i] : 'true';
+      opt[k] = v;
+    } else pos.push(a);
+  }
+  return { pos, opt };
+}
+
+function usage(msg) {
+  if (msg) console.error(msg);
+  console.error('사용법: node scripts/bid_result/fetch_bid_result.js <lh|g2b> <공고번호[-차수]> [--degree 00|--ord 000] [--months 1|3|6] [--out 폴더]');
+  console.error('       node scripts/bid_result/fetch_bid_result.js <lh|g2b> --name "공고명" [...]');
+  process.exit(2);
+}
+
+(async () => {
+  const { pos, opt } = parseArgs(process.argv.slice(2));
+  const site = (pos[0] || '').toLowerCase();
+  const rawNo = (pos[1] || '').trim().toUpperCase();
+  const name = opt.name && opt.name !== 'true' ? opt.name.trim() : null;
+  if (!['lh', 'g2b'].includes(site) || (!rawNo && !name)) usage();
+  const [no, ordFromNo] = rawNo ? rawNo.split('-') : [null, null];
+  const label = (no || name).replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 40);
+
+  const stamp = new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 19).replace(/[-:T]/g, '').replace(/^(\d{8})/, '$1_');
+  const outDir = path.resolve(opt.out || path.join(__dirname, '..', '..', 'data', 'bid_result', `${site}_${label}_${stamp}`));
+  fs.mkdirSync(outDir, { recursive: true });
+
+  const browser = await chromium.launch();
+  let result;
+  let exitCode = 0;
+  try {
+    if (site === 'lh') {
+      result = await fetchLH({ bidNum: no, degree: opt.degree || ordFromNo, bidName: name, outDir, browser });
+    } else {
+      const months = Number(opt.months || 6);
+      if (![1, 3, 6].includes(months)) usage('--months 는 1, 3, 6 중 하나');
+      result = await fetchG2B({ bidNo: no, bidOrd: opt.ord || ordFromNo, bidName: name, months, outDir, browser });
+    }
+    result.ok = true;
+    result.fetchedAt = new Date().toISOString();
+    result.outDir = outDir;
+  } catch (e) {
+    const code = e.code || 'ERROR';
+    exitCode = ['BAD_INPUT', 'NOT_FOUND', 'AMBIGUOUS'].includes(code) ? 2 : ['FAILED_BID', 'NOT_PUBLIC', 'NOT_OPENED', 'SITE_ALERT'].includes(code) ? 3 : 1;
+    result = { ok: false, site: site.toUpperCase(), bidNo: no, query: no || name, errorCode: code, error: String(e.message || e).split('\n')[0], outDir };
+    log(`실패: ${result.error}`);
+  } finally {
+    await browser.close().catch(() => {});
+  }
+  fs.writeFileSync(path.join(outDir, 'result.json'), JSON.stringify(result, null, 2));
+  process.stdout.write(JSON.stringify(result, null, 2) + '\n');
+  process.exit(exitCode);
+})();
