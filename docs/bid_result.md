@@ -141,28 +141,31 @@ node scripts/bid_result/fetch_bid_result.js ex  --name "고속국도 제30호 �
 - 입찰참가자격 판단에서는 공동수급체 구성원의 시공능력을 합산하지만(공동계약운용요령 제9조②), 이 도구의 목적은 **개별 업체가 단독으로 공사를 감당할 수 있는지**이므로 합산하지 않고 개별 업체 평가액을 추정금액 전체와 비교한다.
 - LH e-Bid는 공고 화면·공고 출력물·개찰결과 어디에도 관급자재·추정금액이 없다(추정가격·부가가치세·설계가격·기초금액만 표시). 확인한 공고 4건 모두 설계가격 = 추정가격 + 부가가치세였다(= 추정금액에서 관급자재만 뺀 값). LH는 부서 업무관행에 따라 개찰결과 예정가격을 기준으로 쓴다. 예정가격은 복수예비가격 추첨 4개 평균이라 기초금액 ±2% 안에서 오르내린다.
 
-## 7. 시공능력평가액 원스톱 대조 및 HTML 확인화면 캡처
+## 7. 공종 자동 판별 · 시공능력평가액 원스톱 대조 · HTML 확인화면 캡처
 
-수집한 개찰결과 JSON(`result.json`)의 `basis.amount`와 로컬 시공능력평가 데이터를 바로 대조하고, 조회기 HTML 확인화면을 **PDF(A4 가로) · PNG 이미지**로 저장해 메일에 함께 첨부할 수 있다.
+입찰공고 상세 텍스트·붙임파일(PDF/HWPX/HWP/DOCX/TXT)·개찰결과 공고명에서 23개 표준 공종(중분류)을 자동 판별하고, 개찰결과 기준금액(`basis.amount`)과 시공능력 데이터를 대조해 **요약표** 및 **HTML 확인화면(PDF A4 가로 · PNG)**을 생성할 수 있다.
 
 ```bash
-# ① 수치 대조 요약표 (단독 / 공동수급체 지분율 선택)
-python3 scripts/check_capability.py --bid-json data/bid_result/.../result.json --company "삼성물산:60" --company "현대건설:40" --sub 토목건축
+# ① 공종 자동 판별 단독 실행 (1순위: 상세공고 업종제한 → 2순위: 붙임 공고문 입찰참가자격 → 3순위: 공고명 추정)
+python3 scripts/detect_trade.py --notice-text "업종제한: 토목건축공사업(0001)"
+python3 scripts/detect_trade.py --bid-json data/bid_result/.../result.json --attachment 입찰공고문.hwpx
 
-# 도로공사처럼 결과 JSON에 winner(낙찰자)가 있으면 --company 생략 가능
-python3 scripts/check_capability.py --bid-json data/bid_result/.../result.json --sub 토목건축
+# ② 수치 대조 요약표 (단독 / 공동수급체 지분율 선택, --auto-sub 또는 --attachment 연동)
+python3 scripts/check_capability.py --bid-json data/bid_result/.../result.json --company "삼성물산:60" --company "현대건설:40" --auto-sub
+python3 scripts/check_capability.py --bid-json data/bid_result/.../result.json --company "현대건설" --attachment 입찰공고문.hwp
 
 # 기준금액 직접 입력 (--amount 원 / --amount-m 백만원)
 python3 scripts/check_capability.py --amount 150000000000 --company "현대건설" --sub 토목건축
 
-# ② 조회기 HTML 확인화면 자동 캡처 (PDF + PNG 동시 저장, 오프라인 동작)
-node scripts/bid_result/capture_capability_html.js --bid-json data/bid_result/.../result.json --company "삼성물산" --company "현대건설" --sub 토목건축 --format both
+# ③ 조회기 HTML 확인화면 자동 캡처 (PDF + PNG 동시 저장, 오프라인 동작)
+node scripts/bid_result/capture_capability_html.js --bid-json data/bid_result/.../result.json --company "삼성물산" --company "현대건설" --attachment 입찰공고문.hwpx --format both
 node scripts/bid_result/capture_capability_html.js --amount 150000000000 --company "현대건설" --sub 토목건축 --format pdf
 ```
 
+- `detect_trade.py`: 23개 표준 중분류 매핑(구 전문건설 업종명·주력분야·가스시설시공업 등 포함), `전기공사업법` 등 법령명 및 `(...제외)` 괄호 오탐 방지, 입찰참가자격 조항 우선 발췌, 판별 단계(`상세공고 확정`/`공고문 확정`/`공고명 추정`)와 근거 문장을 함께 출력한다.
 - `check_capability.py`: 법인 표기(`(주)`, `주식회사`, `㈜`)와 공백을 무시하고 정규화 매칭하며, 동명이사(서로 다른 대표자·소재지·등록번호)가 여러 건 나오면 주의 경고를 표시한다.
-- `capture_capability_html.js`: 로컬 `(<연도>) 건설업시공능력평가 조회_v5.html`을 Playwright로 열어 공고 정보 배너·업체명·공종·기준금액을 자동 입력·검색한 뒤 `시공능력확인_<라벨>.pdf`(A4 가로)와 `시공능력확인_<라벨>.png`(전체 화면)를 생성한다 (`--format both|pdf|png`).
-- 공종(`--sub`)을 지정하지 않으면 해당 업체의 보유 공종 전체를 출력해 담당자가 해당 공종을 확인하도록 한다.
+- `capture_capability_html.js`: 로컬 `(<연도>) 건설업시공능력평가 조회_v5.html`을 Playwright로 열어 공고 정보·자동 판별 공종 배너·업체명·공종·기준금액을 자동 입력·검색한 뒤 `시공능력확인_<라벨>.pdf`(A4 가로)와 `시공능력확인_<라벨>.png`(전체 화면)를 생성한다 (`--format both|pdf|png`).
+- 공종(`--sub`)을 지정하지 않고 자동 판별도 못 찾으면 해당 업체의 보유 공종 전체를 출력해 담당자가 해당 공종을 확인하도록 한다.
 
 ## 8. 한계
 

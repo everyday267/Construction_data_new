@@ -55,12 +55,15 @@ node scripts/bid_result/fetch_bid_result.js lh  2604209
 node scripts/bid_result/fetch_bid_result.js g2b R26BK01883284
 node scripts/bid_result/fetch_bid_result.js ex  202607709
 
-# 2) 수집 결과(또는 직접 입력 금액) ↔ 시공능력평가액 원스톱 대조 (단독/공동수급체 지분)
-python3 scripts/check_capability.py --bid-json data/bid_result/.../result.json --company "삼성물산:60" --company "현대건설:40" --sub 토목건축
+# 2) 공종 자동 판별 (상세공고 업종제한 · 붙임파일 PDF/HWPX/HWP/DOCX · 공고명)
+python3 scripts/detect_trade.py --bid-json data/bid_result/.../result.json --attachment 입찰공고문.hwpx
+
+# 3) 수집 결과(또는 직접 입력 금액) ↔ 시공능력평가액 원스톱 대조 (--auto-sub / --attachment 연동)
+python3 scripts/check_capability.py --bid-json data/bid_result/.../result.json --company "삼성물산:60" --company "현대건설:40" --auto-sub
 python3 scripts/check_capability.py --amount 150000000000 --company "현대건설" --sub 토목건축
 
-# 3) 시공능력 HTML 확인화면 자동 캡처 (PDF + PNG 동시 생성, 메일 첨부용)
-node scripts/bid_result/capture_capability_html.js --bid-json data/bid_result/.../result.json --company "삼성물산" --company "현대건설" --sub 토목건축 --format both
+# 4) 시공능력 HTML 확인화면 자동 캡처 (PDF + PNG 동시 생성, 메일 첨부용)
+node scripts/bid_result/capture_capability_html.js --bid-json data/bid_result/.../result.json --company "삼성물산" --company "현대건설" --attachment 입찰공고문.hwpx --format both
 ```
 
 상세: [docs/bid_result.md](docs/bid_result.md) · 절차서: `.claude/skills/bid-result-mail/SKILL.md`
@@ -70,11 +73,11 @@ node scripts/bid_result/capture_capability_html.js --bid-json data/bid_result/..
 | 경로 | 내용 |
 |---|---|
 | `docs/PRD.md` | 제품 요구사항 문서 (소스 명세·크롤링 방법·정규화 규칙) |
-| `docs/bid_result.md` | 개찰결과 PDF 수집·시공능력 대조 명세 |
+| `docs/bid_result.md` | 개찰결과 PDF 수집·공종 판별·시공능력 대조 명세 |
 | `RAW_new/` | 협회 제공 원본 파일 (xlsx·csv) |
 | `raw/` | 소스별 표준 raw CSV 6개 (`electrical.csv` 포함) |
-| `scripts/` | 크롤러·정규화·HTML 빌드·원스톱 대조(`check_capability.py`), HTML 템플릿 |
-| `scripts/bid_result/` | 개찰결과 PDF 수집기 (LH·나라장터·한국도로공사) |
+| `scripts/` | 크롤러·정규화·HTML 빌드·공종 자동 판별(`detect_trade.py`)·원스톱 대조(`check_capability.py`), HTML 템플릿 |
+| `scripts/bid_result/` | 개찰결과 PDF 수집기 (LH·나라장터·한국도로공사) 및 HTML 캡처(`capture_capability_html.js`) |
 | `.claude/skills/bid-result-mail/` | 개찰결과 메일 발송 절차 (Claude용) |
 | `tests/` | 파이프라인·대조기·개찰결과 유틸 단위 테스트 |
 | `data/` | 파이프라인 중간 산출물 (git 미추적) |
