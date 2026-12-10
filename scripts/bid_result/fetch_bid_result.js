@@ -18,7 +18,6 @@
 // 필요: Node.js + playwright(Chromium). 네트워크: ebid.lh.or.kr / www.g2b.go.kr, sso.g2b.go.kr / ebid.ex.co.kr
 const fs = require('fs');
 const path = require('path');
-const { chromium } = require('playwright');
 const { log } = require('./common');
 const { fetchLH } = require('./lh');
 const { fetchG2B } = require('./g2b');
@@ -46,6 +45,16 @@ function usage(msg) {
   process.exit(2);
 }
 
+function validateInput(site, no, name) {
+  if (!no && !name) return '공고번호나 공고명 중 하나는 있어야 합니다';
+  if (no) {
+    if (site === 'lh' && !/^\d{7}$/.test(no)) return `LH 공고번호는 숫자 7자리입니다: ${no}`;
+    if (site === 'g2b' && !/^R\d{2}[A-Z]{2}\d{8}$/.test(no)) return `나라장터 입찰공고번호 형식이 아닙니다 (예: R26BK01883284): ${no}`;
+    if (site === 'ex' && !/^\d{9}$/.test(no)) return `한국도로공사 공고번호는 숫자 9자리입니다 (예: 202607709): ${no}`;
+  }
+  return null;
+}
+
 (async () => {
   const { pos, opt } = parseArgs(process.argv.slice(2));
   const site = (pos[0] || '').toLowerCase();
@@ -53,8 +62,35 @@ function usage(msg) {
   const name = opt.name && opt.name !== 'true' ? opt.name.trim() : null;
   if (!['lh', 'g2b', 'ex'].includes(site) || (!rawNo && !name)) usage();
   const [no, ordFromNo] = rawNo ? rawNo.split('-') : [null, null];
-  const label = (no || name).replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 40);
 
+  const badInputMsg = validateInput(site, no, name);
+  if (badInputMsg) {
+    const errResult = { ok: false, site: site.toUpperCase(), bidNo: no, query: no || name, errorCode: 'BAD_INPUT', error: badInputMsg };
+    log(`실패: ${badInputMsg}`);
+    process.stdout.write(JSON.stringify(errResult, null, 2) + '\n');
+    process.exit(2);
+  }
+
+  let months;
+  if (site === 'g2b') {
+    months = Number(opt.months || 6);
+    if (![1, 3, 6].includes(months)) usage('--months 는 1, 3, 6 중 하나');
+  } else if (site === 'ex') {
+    months = Number(opt.months || 12);
+    if (!(months >= 1 && months <= 12)) usage('도로공사 --months 는 1~12');
+  }
+
+  let chromium;
+  try {
+    ({ chromium } = require('playwright'));
+  } catch (e) {
+    const msg = 'playwright 패키지가 없습니다. `npm install && npx playwright install chromium` 실행 후 다시 시도하세요.';
+    log(`실패: ${msg}`);
+    process.stdout.write(JSON.stringify({ ok: false, site: site.toUpperCase(), bidNo: no, query: no || name, errorCode: 'MISSING_DEP', error: msg }, null, 2) + '\n');
+    process.exit(1);
+  }
+
+  const label = (no || name).replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 40);
   const stamp = new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 19).replace(/[-:T]/g, '').replace(/^(\d{8})/, '$1_');
   const outDir = path.resolve(opt.out || path.join(__dirname, '..', '..', 'data', 'bid_result', `${site}_${label}_${stamp}`));
   fs.mkdirSync(outDir, { recursive: true });
@@ -66,12 +102,8 @@ function usage(msg) {
     if (site === 'lh') {
       result = await fetchLH({ bidNum: no, degree: opt.degree || ordFromNo, bidName: name, outDir, browser });
     } else if (site === 'g2b') {
-      const months = Number(opt.months || 6);
-      if (![1, 3, 6].includes(months)) usage('--months 는 1, 3, 6 중 하나');
       result = await fetchG2B({ bidNo: no, bidOrd: opt.ord || ordFromNo, bidName: name, months, outDir, browser });
     } else {
-      const months = Number(opt.months || 12);
-      if (!(months >= 1 && months <= 12)) usage('도로공사 --months 는 1~12');
       result = await fetchEX({ bidNo: no, bidName: name, months, outDir, browser });
     }
     result.ok = true;
@@ -81,6 +113,7 @@ function usage(msg) {
     const code = e.code || 'ERROR';
     exitCode = ['BAD_INPUT', 'NOT_FOUND', 'AMBIGUOUS'].includes(code) ? 2 : ['FAILED_BID', 'NOT_PUBLIC', 'NOT_OPENED', 'SITE_ALERT'].includes(code) ? 3 : 1;
     result = { ok: false, site: site.toUpperCase(), bidNo: no, query: no || name, errorCode: code, error: String(e.message || e).split('\n')[0], outDir };
+    if (Array.isArray(e.candidates)) result.candidates = e.candidates;
     log(`실패: ${result.error}`);
   } finally {
     await browser.close().catch(() => {});

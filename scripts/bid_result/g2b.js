@@ -165,7 +165,13 @@ async function fetchG2B({ bidNo, bidOrd, bidName, months = 6, outDir, browser })
         nameCandidates = matches.map(r => r.text);
         const numbers = [...new Set(pool.map(r => r.no.split('-')[0]))];
         if (!numbers.length) throw fatal(`공고명 '${bidName}'과(와) 맞는 행이 없습니다. 검색된 행: ${allRows.map(r => r.text).join(' / ') || '없음'}`, 'NOT_FOUND');
-        if (numbers.length > 1) throw fatal(`공고명 '${bidName}'에 해당하는 공고가 ${numbers.length}건입니다. 공고번호를 지정하세요: ${pool.map(r => r.text).join(' / ')}`, 'AMBIGUOUS');
+        if (numbers.length > 1) {
+          throw fatal(
+            `공고명 '${bidName}'에 해당하는 공고가 ${numbers.length}건입니다. 공고번호를 지정하세요: ${pool.map(r => r.text).join(' / ')}`,
+            'AMBIGUOUS',
+            { candidates: pool.map(r => ({ bidNo: r.no.split('-')[0], fullNo: r.no, text: r.text })) }
+          );
+        }
         bidNo = numbers[0];
         log(`공고명 → 공고번호 ${bidNo}${exact.length ? ' (공고명 정확히 일치)' : ' (공고명 부분 일치)'}`);
       }
@@ -241,8 +247,11 @@ async function fetchG2B({ bidNo, bidOrd, bidName, months = 6, outDir, browser })
 
       // 추정금액(공사예정금액) = 시공능력평가액 비교 기준 → 그 근거인 개찰결과 PDF를 첫 번째로
       const estimatedPrice = toWon(main['공사예정금액(추정금액)']);
+      if (estimatedPrice === null) {
+        throw new Error(`공사예정금액(추정금액) 값을 읽지 못했습니다 (화면 값: ${main['공사예정금액(추정금액)'] || '없음'})`);
+      }
       const files = [fileInfo(resultPdf, '개찰결과(추정금액)'), fileInfo(rsvePdf, '예비가격산정결과(예정가격)')];
-      files[0].textCheck = verifyPdfText(resultPdf, [bidNo, estimatedPrice !== null && estimatedPrice.toLocaleString('en-US')]);
+      files[0].textCheck = verifyPdfText(resultPdf, [bidNo, estimatedPrice.toLocaleString('en-US')]);
       files[1].textCheck = verifyPdfText(rsvePdf, [bidNo, plannedPrice.toLocaleString('en-US')]);
       log(`PDF 저장: ${files.map(f => f.path).join(', ')}`);
       return {

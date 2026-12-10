@@ -52,6 +52,17 @@ node scripts/bid_result/fetch_bid_result.js ex  --name "고속국도 제30호 �
    - `textCheck.checked`가 `false`면 대조를 못 한 것: PDF를 열어(Read) 값을 눈으로 확인한 뒤 진행
 5. 나라장터에서 `raw.otherRows`가 비어 있지 않으면(같은 공고의 다른 차수·재입찰이 있음) 어느 건을 골랐는지 메일 보내기 전에 사용자에게 알린다.
 
+## 3-1. 시공능력평가액 대조 (선택 — 사용자가 업체명을 함께 준 경우 또는 도로공사 낙찰자 확인 시)
+
+사용자가 검토할 업체명(또는 공동수급체 구성원·지분율)을 함께 알려주었거나, 도로공사 결과 JSON에 `winner`가 있어 대조를 요청한 경우 아래로 기준금액 대비 단독(·지분) 충족 여부를 산출해 보고·메일 참고표에 활용할 수 있다.
+
+```bash
+python3 scripts/check_capability.py --bid-json <outDir>/result.json --company "업체명" [--sub 공종]
+```
+
+- `multiEntityWarning`이 뜨면 동명이사가 여러 건이라는 뜻이므로 대표자·소재지·등록번호를 함께 알리고 임의로 하나만 고르지 않는다.
+- 공종이 불명확하면 `--sub` 없이 보유 공종 전체를 보여준다.
+
 ## 4. 메일 작성·발송 (Gmail 커넥터)
 
 `mcp__Gmail__send_message` (초안이면 `mcp__Gmail__create_draft`)

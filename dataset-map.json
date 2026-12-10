@@ -1,13 +1,13 @@
 {
-  "dataset": "construction_capability_2025",
-  "description": "2025 Korea Construction Industry Capability Evaluation Dataset",
-  "source": "Korean Ministry of Land, Infrastructure and Transport",
-  "year": 2025,
+  "dataset": "construction_capability_2026",
+  "description": "2026 Korea Construction Industry Capability Evaluation Dataset",
+  "source": "Korean Ministry of Land, Infrastructure and Transport & Construction Associations",
+  "year": 2026,
   "unit": {
-    "시공능력평가액": "백만원 (종합건설·전문건설·기계설비), 천원 (전기설비·소방설비·정보통신)",
+    "시공능력평가액": "백만원 (종합건설·전문건설·기계설비), 천원 (소방설비·정보통신), 원 (전기설비 KECA 크롤링)",
     "건설공사실적": "백만원"
   },
-  "index_url": "https://raw.githubusercontent.com/everyday267/Construction_data/main/dataset-map.json",
+  "index_url": "https://raw.githubusercontent.com/everyday267/Construction_data_new/main/dataset-map.json",
   "how_to_use": {
     "usecase_1_업체조회": {
       "description": "특정 업체의 공종별 시공능력평가액 전체 조회",
@@ -56,7 +56,7 @@
     "대표자": "대표자명",
     "소재지": "업체 소재 지역",
     "등록번호": "건설업 등록번호",
-    "시공능력평가액": "시공능력평가 총액",
+    "시공능력평가액": "시공능력평가 총액 (원본 단위 유지, normalize.py에서 백만원으로 통일)",
     "공사실적평가액": "공사실적 평가액 (일부 대분류 미제공)",
     "경영평가액": "경영상태 평가액 (일부 대분류 미제공)",
     "기술능력평가액": "기술인력 평가액 (일부 대분류 미제공)",
@@ -68,9 +68,9 @@
     {
       "major_category_kr": "종합건설",
       "file_name": "general_construction.csv",
-      "raw_url": "https://raw.githubusercontent.com/everyday267/Construction_data/main/general_construction.csv",
-      "rows": 19610,
-      "size_mb": 2.0,
+      "raw_url": "https://raw.githubusercontent.com/everyday267/Construction_data_new/main/raw/general_construction.csv",
+      "rows": 19170,
+      "size_mb": 2.01,
       "sub_categories": [
         "토목건축공사업",
         "토목공사업",
@@ -83,10 +83,10 @@
     {
       "major_category_kr": "전문건설",
       "file_name": "specialty_construction.csv",
-      "raw_url": "https://raw.githubusercontent.com/everyday267/Construction_data/main/specialty_construction.csv",
-      "rows": 76118,
-      "size_mb": 9.27,
-      "rank_note": "원본 '연번'은 가나다순 일련번호. 정규화 산출물에서는 공종별 시공능력평가액 내림차순으로 순위 재산정",
+      "raw_url": "https://raw.githubusercontent.com/everyday267/Construction_data_new/main/raw/specialty_construction.csv",
+      "rows": 78221,
+      "size_mb": 9.3,
+      "rank_note": "원본 '연번'은 가나다순 일련번호. 정규화 산출물에서는 공종별 시공능력평가액 내림차순(공동순위)으로 순위 재산정",
       "sub_categories": [
         "지반조성·포장",
         "실내건축",
@@ -106,21 +106,21 @@
     {
       "major_category_kr": "기계설비",
       "file_name": "mechanical_gas.csv",
-      "raw_url": "https://raw.githubusercontent.com/everyday267/Construction_data/main/mechanical_gas.csv",
-      "rows": 7694,
-      "size_mb": 0.97,
+      "raw_url": "https://raw.githubusercontent.com/everyday267/Construction_data_new/main/raw/mechanical_gas.csv",
+      "rows": 7905,
+      "size_mb": 1.01,
       "sub_categories": [
         "기계설비·가스공사업"
       ],
-      "rank_note": "원본 '연번'은 가나다순 일련번호. 정규화 산출물에서는 시공능력평가액 내림차순으로 순위 재산정",
+      "rank_note": "원본 '연번'은 가나다순 일련번호. 정규화 산출물에서는 시공능력평가액 내림차순(공동순위)으로 순위 재산정",
       "note": "시공능력평가액 단위: 백만원"
     },
     {
       "major_category_kr": "소방설비",
       "file_name": "fire_protection.csv",
-      "raw_url": "https://raw.githubusercontent.com/everyday267/Construction_data/main/fire_protection.csv",
-      "rows": 6845,
-      "size_mb": 0.74,
+      "raw_url": "https://raw.githubusercontent.com/everyday267/Construction_data_new/main/raw/fire_protection.csv",
+      "rows": 6809,
+      "size_mb": 0.79,
       "sub_categories": [
         "소방시설공사업(전문)",
         "소방시설공사업(일반·전기)",
@@ -131,20 +131,20 @@
     {
       "major_category_kr": "전기설비",
       "file_name": "electrical.csv",
-      "raw_url": "https://raw.githubusercontent.com/everyday267/Construction_data/main/electrical.csv",
-      "rows": 21179,
-      "size_mb": 2.92,
+      "raw_url": "https://raw.githubusercontent.com/everyday267/Construction_data_new/main/raw/electrical.csv",
+      "rows": 20965,
+      "size_mb": 2.95,
       "sub_categories": [
         "전기공사업"
       ],
-      "note": "시공능력평가액 단위: 천원. 공사실적·항목별평가액 미제공. KECA 크롤링으로 수집"
+      "note": "시공능력평가액 단위: 원 (KECA 크롤링 원문, normalize.py에서 ÷1,000,000). 공사실적·항목별평가액 미제공"
     },
     {
       "major_category_kr": "정보통신",
       "file_name": "ict_communication.csv",
-      "raw_url": "https://raw.githubusercontent.com/everyday267/Construction_data/main/ict_communication.csv",
-      "rows": 11836,
-      "size_mb": 1.04,
+      "raw_url": "https://raw.githubusercontent.com/everyday267/Construction_data_new/main/raw/ict_communication.csv",
+      "rows": 11641,
+      "size_mb": 0.99,
       "sub_categories": [
         "정보통신공사업"
       ],

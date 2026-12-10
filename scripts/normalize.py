@@ -21,30 +21,30 @@ ROOT = Path(__file__).resolve().parent.parent
 RAW_DIR = ROOT / "raw"
 OUT_PATH = ROOT / "data" / "normalized.json"
 
-# 소스별 설정: (파일명, 대분류, 금액단위 divisor, 순위 정책, 2025 기준 행수)
-# divisor: 원본 단위 → 백만원. 백만원=1, 천원=1000 (PRD §6.2)
+# 소스별 설정: (파일명, 대분류, 금액단위 divisor, 순위 정책, 2026 기준 행수)
+# divisor: 원본 단위 → 백만원. 백만원=1, 천원=1000, 원(KECA)=1000000 (PRD §6.2)
 # rank_policy: "source"=원본 순위 사용, "recompute"=평가액 내림차순 재산정 (PRD §6.4)
 SOURCES = [
-    {"file": "general_construction.csv",   "cat": "종합건설", "divisor": 1,    "rank_policy": "source",    "baseline_rows": 19610},
-    {"file": "specialty_construction.csv", "cat": "전문건설", "divisor": 1,    "rank_policy": "recompute", "baseline_rows": 76118},
-    {"file": "mechanical_gas.csv",         "cat": "기계설비", "divisor": 1,    "rank_policy": "recompute", "baseline_rows": 7694},
-    {"file": "fire_protection.csv",        "cat": "소방설비", "divisor": 1000, "rank_policy": "source",    "baseline_rows": 6845},
-    {"file": "electrical_2026.csv",        "cat": "전기설비", "divisor": 1000000, "rank_policy": "source", "baseline_rows": 21179},
-    {"file": "ict_communication.csv",      "cat": "정보통신", "divisor": 1000, "rank_policy": "source",    "baseline_rows": 11836},
+    {"file": "general_construction.csv",   "cat": "종합건설", "divisor": 1,       "rank_policy": "source",    "baseline_rows": 19170},
+    {"file": "specialty_construction.csv", "cat": "전문건설", "divisor": 1,       "rank_policy": "recompute", "baseline_rows": 78221},
+    {"file": "mechanical_gas.csv",         "cat": "기계설비", "divisor": 1,       "rank_policy": "recompute", "baseline_rows": 7905},
+    {"file": "fire_protection.csv",        "cat": "소방설비", "divisor": 1000,    "rank_policy": "source",    "baseline_rows": 6809},
+    {"file": "electrical.csv",             "cat": "전기설비", "divisor": 1000000, "rank_policy": "source",    "baseline_rows": 20965},
+    {"file": "ict_communication.csv",      "cat": "정보통신", "divisor": 1000,    "rank_policy": "source",    "baseline_rows": 11641},
 ]
 
 REQUIRED_COLS = ["대분류", "중분류", "순위", "상호", "시공능력평가액"]
 BIZNO_HEADERS = ["사업자번호", "사업자등록번호"]
 MIN_ROW_RATIO = 0.8  # Q2: 기준 행수 대비 80% 미만이면 실패
 
-# Q4: 단위 변환 누락 감지용 — 공종 1위 평가액 하한 (백만원)
-SANITY_TOP_AMT_MIN = {
-    "종합건설": 10_000_000,  # 1위 > 10조
-    "전기설비": 1_000_000,   # 1위 > 1조
-    "정보통신": 100_000,
-    "소방설비": 100_000,
-    "기계설비": 100_000,
-    "전문건설": 100_000,
+# Q4: 단위 변환 누락/과다 감지용 — 공종 1위 평가액 하한·상한 (백만원)
+SANITY_TOP_AMT_RANGE = {
+    "종합건설": (10_000_000, 200_000_000),  # 10조 ~ 200조
+    "전기설비": (1_000_000,   50_000_000),  # 1조 ~ 50조
+    "정보통신": (100_000,     20_000_000),  # 1천억 ~ 20조
+    "소방설비": (100_000,     20_000_000),
+    "기계설비": (100_000,     20_000_000),
+    "전문건설": (100_000,     20_000_000),
 }
 
 
@@ -73,8 +73,24 @@ def clean_bizno(s):
     return s[:-2] if re.fullmatch(r"\d+\.0", s) else s
 
 
-def load_source(src, errors, warnings):
-    path = RAW_DIR / src["file"]
+def recompute_ranks(records):
+    """공종(sub)별 평가액 내림차순 표준 경쟁 순위(동점 시 공동순위: 1, 2, 2, 4) 재산정."""
+    by_sub = {}
+    for r in records:
+        by_sub.setdefault(r["sub"], []).append(r)
+    for grp in by_sub.values():
+        grp.sort(key=lambda r: (-(r["amt"] if r["amt"] is not None else -1), r["name"]))
+        prev_amt = object()
+        cur_rank = 0
+        for i, r in enumerate(grp, 1):
+            if r["amt"] != prev_amt:
+                cur_rank = i
+                prev_amt = r["amt"]
+            r["rank"] = cur_rank
+
+
+def load_source(src, errors, warnings, raw_dir=RAW_DIR):
+    path = Path(raw_dir) / src["file"]
     cat = src["cat"]
 
     # Q1: 파일 존재·비어있지 않음
@@ -125,19 +141,21 @@ def load_source(src, errors, warnings):
 
     # 순위 정책 (PRD §6.4)
     if src["rank_policy"] == "recompute":
-        by_sub = {}
-        for r in records:
-            by_sub.setdefault(r["sub"], []).append(r)
-        for grp in by_sub.values():
-            grp.sort(key=lambda r: -(r["amt"] if r["amt"] is not None else -1))
-            for i, r in enumerate(grp, 1):
-                r["rank"] = i
-        warnings.append(f"{src['file']}: 순위를 평가액 내림차순으로 재산정 (rank_policy=recompute)")
+        recompute_ranks(records)
+        warnings.append(f"{src['file']}: 순위를 평가액 내림차순(공동순위)으로 재산정 (rank_policy=recompute)")
 
-    # Q4: 단위 변환 누락 감지
+    # Q4: 단위 변환 누락·과다 및 음수 감지
     amts = [r["amt"] for r in records if r["amt"] is not None]
-    if amts and max(amts) < SANITY_TOP_AMT_MIN.get(cat, 0):
-        errors.append(f"[Q4] {src['file']}: 최대 평가액 {max(amts):,.0f}백만원 < 하한 {SANITY_TOP_AMT_MIN[cat]:,} — 단위 변환 확인 필요")
+    neg_cnt = sum(1 for a in amts if a < 0)
+    if neg_cnt:
+        errors.append(f"[Q4] {src['file']}: 음수 평가액 {neg_cnt}행 발견")
+    if amts and cat in SANITY_TOP_AMT_RANGE:
+        lo, hi = SANITY_TOP_AMT_RANGE[cat]
+        top_amt = max(amts)
+        if top_amt < lo or top_amt > hi:
+            errors.append(
+                f"[Q4] {src['file']}: 최대 평가액 {top_amt:,.0f}백만원이 정상 범위({lo:,}~{hi:,}) 밖 — 단위 변환 확인 필요"
+            )
 
     # Q5: 공종 내 최대 amt 행의 rank == 1
     by_sub = {}
@@ -147,25 +165,40 @@ def load_source(src, errors, warnings):
     for sub, grp in by_sub.items():
         top = max(grp, key=lambda r: r["amt"])
         if top["rank"] != 1:
-            warnings.append(f"[Q5] {src['file']} / {sub}: 평가액 1위 '{top['name']}'의 순위가 {top['rank']} (≠1)")
+            errors.append(f"[Q5] {src['file']} / {sub}: 평가액 1위 '{top['name']}'의 순위가 {top['rank']} (≠1)")
 
     # Q6: 사업자번호 형식
     if bizno_col:
         biznos = [r["bizno"] for r in records if r.get("bizno")]
         bad = [b for b in biznos if not re.fullmatch(r"\d{10}", b)]
         if biznos and len(bad) / len(biznos) > 0.01:
-            warnings.append(f"[Q6] {src['file']}: 사업자번호 10자리 아님 {len(bad)}/{len(biznos)}건 (예: {bad[0]})")
+            errors.append(f"[Q6] {src['file']}: 사업자번호 10자리 아님 {len(bad)}/{len(biznos)}건 (예: {bad[0]})")
 
     return records
 
 
 def extract_from_html(html_path, cats_needed, warnings):
-    """기존 산출물 HTML의 내장 RAW 배열에서 지정 대분류 레코드 추출 (이미 백만원 단위)."""
+    """기존 산출물 HTML의 내장 데이터(구 RAW 배열 또는 신 압축 DATA)에서 지정 대분류 추출 (이미 백만원 단위)."""
     text = Path(html_path).read_text(encoding="utf-8")
-    m = re.search(r"const RAW = (\[.*?\]);\n", text, re.DOTALL)
-    if not m:
-        raise SystemExit(f"오류: {html_path}에서 내장 RAW 배열을 찾지 못했습니다")
-    all_recs = json.loads(m.group(1))
+    m_raw = re.search(r"const RAW = (\[.*?\]);\n", text, re.DOTALL)
+    m_data = re.search(r"const DATA = (\{.*?\});\n", text, re.DOTALL)
+    if m_raw:
+        all_recs = json.loads(m_raw.group(1))
+    elif m_data:
+        payload = json.loads(m_data.group(1))
+        cats, subs = payload["cats"], payload["subs"]
+        has_bizno = payload.get("hasBizno", False)
+        all_recs = []
+        for row in payload["rows"]:
+            rec = {
+                "cat": cats[row[0]], "sub": subs[row[1]], "rank": row[2],
+                "name": row[3], "rep": row[4], "addr": row[5], "reg": row[6], "amt": row[7],
+            }
+            if has_bizno and len(row) > 8 and row[8]:
+                rec["bizno"] = row[8]
+            all_recs.append(rec)
+    else:
+        raise SystemExit(f"오류: {html_path}에서 내장 RAW/DATA를 찾지 못했습니다")
     out = [r for r in all_recs if r.get("cat") in cats_needed]
     for r in out:
         if r.get("amt") is not None:

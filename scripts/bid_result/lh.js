@@ -41,11 +41,12 @@ async function fetchLH({ bidNum, degree, bidName, outDir, browser }) {
   if (!bidNum && !bidName) throw fatal('공고번호나 공고명 중 하나는 있어야 합니다', 'BAD_INPUT');
   if (bidNum && !/^\d{7}$/.test(bidNum)) throw fatal(`LH 공고번호는 숫자 7자리입니다: ${bidNum}`, 'BAD_INPUT');
   const givenNo = bidNum; // 공고명 검색이면 null — 시도마다 이 값에서 다시 시작
-  return withRetry('LH 개찰결과', 3, async () => {
+  return withRetry('LH 개찰결과', 3, async attempt => {
     bidNum = givenNo;
     const ctx = await newContext(browser);
+    let page;
     try {
-      const page = await ctx.newPage();
+      page = await ctx.newPage();
       let alertMsg = null;
       page.on('dialog', d => { alertMsg = d.message(); d.dismiss().catch(() => {}); });
 
@@ -60,7 +61,13 @@ async function fetchLH({ bidNum, degree, bidName, outDir, browser }) {
         nameCandidates = matches.map(r => r.cells.join(' | '));
         const numbers = [...new Set(pool.map(r => r.bidNum))];
         if (!numbers.length) throw fatal(`LH 개찰결과 목록에 공고명 '${bidName}'이(가) 없습니다 (최근 2년 개찰분 기준).`, 'NOT_FOUND');
-        if (numbers.length > 1) throw fatal(`공고명 '${bidName}'에 해당하는 공고가 ${numbers.length}건입니다. 공고번호를 지정하세요: ${pool.map(r => r.cells.join(' | ')).join(' / ')}`, 'AMBIGUOUS');
+        if (numbers.length > 1) {
+          throw fatal(
+            `공고명 '${bidName}'에 해당하는 공고가 ${numbers.length}건입니다. 공고번호를 지정하세요: ${pool.map(r => r.cells.join(' | ')).join(' / ')}`,
+            'AMBIGUOUS',
+            { candidates: pool.map(r => ({ bidNo: r.bidNum, bidOrd: r.degree, title: r.cells[3] || null, text: r.cells.join(' | ') })) }
+          );
+        }
         bidNum = numbers[0];
         log(`공고명 → 공고번호 ${bidNum}${exact.length ? ' (공고명 정확히 일치)' : ' (공고명 부분 일치)'}`);
       }
@@ -71,7 +78,7 @@ async function fetchLH({ bidNum, degree, bidName, outDir, browser }) {
         row = rows.find(r => r.degree === degree);
         if (!row) throw fatal(`공고번호 ${bidNum}의 차수 ${degree}가 없습니다. 있는 차수: ${rows.map(r => r.degree).join(', ')}`, 'NOT_FOUND');
       } else {
-        row = rows.slice().sort((a, b) => b.degree.localeCompare(a.degree))[0];
+        row = rows.slice().sort((a, b) => (Number(b.degree) - Number(a.degree)) || b.degree.localeCompare(a.degree))[0];
       }
       log(`대상: ${row.cells.join(' | ')} (차수 ${row.degree})`);
       if (row.status === '07') throw fatal(`유찰된 입찰공고입니다: ${bidNum}-${row.degree}`, 'FAILED_BID');
@@ -89,6 +96,9 @@ async function fetchLH({ bidNum, degree, bidName, outDir, browser }) {
         throw new Error(`상세 화면 공고번호 불일치: 요청 ${bidNum}, 화면 ${f['공고번호']}`);
       }
       const plannedPrice = toWon(f['예정가격']);
+      if (plannedPrice === null) {
+        throw new Error(`예정가격 값을 읽지 못했습니다 (화면 값: ${f['예정가격'] || '없음'})`);
+      }
       log(`상세 확인: ${f['입찰건명']} / 예정가격 ${f['예정가격']}`);
 
       // [출력] → OZ 리포트 팝업
@@ -109,7 +119,7 @@ async function fetchLH({ bidNum, degree, bidName, outDir, browser }) {
       const pdfPath = path.join(outDir, `LH_${bidNum}-${row.degree}_개찰결과내역서.pdf`);
       await download.saveAs(pdfPath);
       const info = fileInfo(pdfPath, '개찰결과내역서');
-      info.textCheck = verifyPdfText(pdfPath, [bidNum, f['예정가격'] && f['예정가격'].replace(/\s*원$/, '')]);
+      info.textCheck = verifyPdfText(pdfPath, [bidNum, plannedPrice.toLocaleString('en-US')]);
       log(`PDF 저장: ${pdfPath} (${info.bytes} bytes)`);
 
       return {
@@ -131,6 +141,9 @@ async function fetchLH({ bidNum, degree, bidName, outDir, browser }) {
         sourceUrl: LIST_URL,
         files: [info],
       };
+    } catch (e) {
+      if (page && !e.fatal) await page.screenshot({ path: path.join(outDir, `debug_lh_try${attempt}.png`), fullPage: true }).catch(() => {});
+      throw e;
     } finally {
       await ctx.close().catch(() => {});
     }
