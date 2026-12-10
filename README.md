@@ -45,6 +45,24 @@ node scripts/bid_result/fetch_bid_result.js g2b R26BK01883284
 
 상세: [docs/bid_result.md](docs/bid_result.md) · 절차서: `.claude/skills/bid-result-mail/SKILL.md`
 
+## 공사이행보증 개별할인 견적 관리대장 (엑셀 템플릿)
+
+`templates/공사이행보증_할인견적_관리대장.xlsx` — 어느 고객에게 어느 건에서 몇 % 할인했고, 인수했는지 / 어느 공제조합에 얼마 차이로 이탈했는지를 1행 1건으로 쌓는 대장.
+
+| 시트 | 내용 |
+|---|---|
+| 견적대장 | 입력 시트. 흰 칸 입력, 회색 칸 자동계산(지분 계약금액·보험가입금액·보험일수·할인후 보험료·가격차·연환산요율), 드롭다운 |
+| 고객이력조회 | 사업자등록번호를 넣으면 그 고객의 과거 견적·할인율·결과 목록 |
+| 분석 | 인수율(인수 ÷ (인수+이탈)), 등급×할인율 구간별 인수율, 경쟁사별 가격차·요율, 사유코드 분포 |
+| 코드표 | 드롭다운 목록(결과·경쟁사·사유코드 등) + 보험일수 가산일 설정 |
+| 작성기준 | 결과 정의, 계산식, 컬럼별 작성 기준 |
+
+```bash
+python scripts/build_quote_log.py      # 템플릿 다시 만들기 (예시 3행 포함)
+```
+
+> 고객별 할인율·경쟁사 보험료는 영업 기밀이므로 **작성본은 이 저장소에 커밋하지 않는다.** 저장소에는 빈 템플릿과 생성 스크립트만 둔다.
+
 ## 폴더 구조
 
 | 경로 | 내용 |
@@ -55,6 +73,7 @@ node scripts/bid_result/fetch_bid_result.js g2b R26BK01883284
 | `scripts/` | 크롤러·정규화·빌드 스크립트, HTML 템플릿 |
 | `scripts/bid_result/` | 개찰결과 PDF 수집기 (LH·나라장터) |
 | `.claude/skills/bid-result-mail/` | 개찰결과 메일 발송 절차 (Claude용) |
+| `templates/` | 공사이행보증 할인견적 관리대장 엑셀 템플릿 (생성: `scripts/build_quote_log.py`) |
 | `data/` | 파이프라인 중간 산출물 (git 미추적) |
 | `dataset-map.json` | 데이터셋 메타 정보 |
 | `(<연도>) 건설업시공능력평가 조회_v5.html` | 최종 산출물 |
