@@ -5,7 +5,10 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 
-const { toWon, verifyPdfText, fatal, withRetry } = require('../scripts/bid_result/common');
+const {
+  toWon, verifyPdfText, fatal, withRetry,
+  sanitizeFilename, mimeTypeForFile, parseSizeBytes, selectNoticeAttachments,
+} = require('../scripts/bid_result/common');
 const ROOT = path.resolve(__dirname, '..');
 
 test('toWon parses Korean currency strings and avoids leading sequence numbers', () => {
@@ -49,6 +52,43 @@ test('fatal attaches code and extra metadata; withRetry does not retry fatal err
   });
   assert.equal(val, 'ok');
   assert.equal(retryCalls, 2);
+});
+
+test('selectNoticeAttachments prioritizes notice/guide docs, deduplicates same stem favoring PDF, and excludes bulky drawings', () => {
+  assert.equal(parseSizeBytes('285.1 KB'), Math.round(285.1 * 1024));
+  assert.equal(parseSizeBytes('1.5 MB'), Math.round(1.5 * 1024 * 1024));
+  assert.equal(parseSizeBytes(141824), 141824);
+  assert.equal(mimeTypeForFile('입찰공고문.hwp'), 'application/x-hwp');
+  assert.equal(mimeTypeForFile('공고설명서.hwpx'), 'application/vnd.hancom.hwpx');
+  assert.equal(mimeTypeForFile('입찰공고.pdf'), 'application/pdf');
+  assert.equal(sanitizeFilename('공고/문:테스트*.hwp'), '공고_문_테스트_.hwp');
+
+  const items = [
+    { name: '입찰공고설명서_고양탄현.hwpx', docType: '공고서', size: '285 KB' },
+    { name: '입찰공고설명서_고양탄현.pdf', docType: '공고서', size: '410 KB' },
+    { name: '입찰안내서.hwp', docType: '입찰안내', size: '1.2 MB' },
+    { name: '설계도면.zip', docType: '도면', size: '5.0 MB' },
+    { name: '단가산출서.pdf', docType: '내역서', size: '3.0 MB' },
+    { name: '설계안전보건대장.hwp', docType: '기타', size: '1.1 MB' },
+    { name: '입찰공고문_초대용량.pdf', docType: '공고서', size: '18.5 MB' },
+    { name: '일반참고문서.hwp', docType: '기타', size: '120 KB' },
+  ];
+  const { selected, skipped } = selectNoticeAttachments(items);
+  assert.deepEqual(selected.map(x => x.name), ['입찰공고설명서_고양탄현.pdf', '입찰안내서.hwp']);
+  assert.ok(skipped.some(s => s.name === '입찰공고설명서_고양탄현.hwpx' && s.reason.includes('중복')));
+  assert.ok(skipped.some(s => s.name === '설계도면.zip'));
+  assert.ok(skipped.some(s => s.name === '단가산출서.pdf'));
+  assert.ok(skipped.some(s => s.name === '입찰공고문_초대용량.pdf' && s.reason.includes('용량')));
+  assert.ok(skipped.some(s => s.name === '일반참고문서.hwp'));
+
+  // 화이트리스트 명칭이 없는 경우 문서 확장자 상위 최대 2건 폴백
+  const fallbackRes = selectNoticeAttachments([
+    { name: '제1공구_안내.pdf', size: '500 KB' },
+    { name: '첨부2.hwp', size: '200 KB' },
+    { name: '첨부3.hwp', size: '100 KB' },
+  ]);
+  assert.equal(fallbackRes.selected.length, 2);
+  assert.equal(fallbackRes.selected[0].name, '제1공구_안내.pdf');
 });
 
 test('fetch_bid_result CLI rejects BAD_INPUT before creating outDir', () => {
@@ -114,7 +154,7 @@ test('capture_capability_html resolves bid-json, latest HTML, and rejects invali
 
 test('capture_capability_html auto-detects trades via --auto-sub and --notice-text', () => {
   const cfg1 = cap.resolveOptions(
-    cap.parseArgs(['--company', '삼성물산', '--notice-text', '업종제한: 토목건축공사업(0001)']),
+    cap.parseArgs(['--company', '삼성물산', '--notice-text', '업종제한: 토목건축공사업(0003)']),
     ROOT
   );
   assert.equal(cfg1.error, undefined);

@@ -89,7 +89,7 @@ function fileInfo(file, kind) {
   const st = fs.statSync(abs);
   const head = fs.readFileSync(abs).subarray(0, 5).toString('latin1');
   if (head !== '%PDF-' || st.size < 2000) throw new Error(`PDF가 아닌 파일이 저장됨: ${abs} (${st.size} bytes)`);
-  return { kind, path: abs, name: path.basename(abs), bytes: st.size, sha256: sha256(abs) };
+  return { kind, path: abs, name: path.basename(abs), mimeType: 'application/pdf', bytes: st.size, sha256: sha256(abs) };
 }
 
 async function withRetry(label, attempts, fn) {
@@ -120,4 +120,126 @@ function todaySlash(offsetDays = 0) {
   return d.toISOString().slice(0, 10).replace(/-/g, '/');
 }
 
-module.exports = { UA, log, newContext, toWon, sha256, readFieldsInPage, verifyPdfText, fileInfo, withRetry, fatal, todaySlash };
+function sanitizeFilename(name, fallback = 'attachment') {
+  const cleaned = String(name || '').replace(/[\\/:*?"<>|\r\n]+/g, '_').trim();
+  return cleaned || fallback;
+}
+
+function mimeTypeForFile(file) {
+  const ext = path.extname(String(file || '')).toLowerCase();
+  const map = {
+    '.pdf': 'application/pdf',
+    '.png': 'image/png',
+    '.jpg': 'image/jpeg',
+    '.jpeg': 'image/jpeg',
+    '.hwp': 'application/x-hwp',
+    '.hwpx': 'application/vnd.hancom.hwpx',
+    '.doc': 'application/msword',
+    '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    '.txt': 'text/plain',
+  };
+  return map[ext] || 'application/octet-stream';
+}
+
+function attachmentInfo(file, kind) {
+  const abs = path.resolve(file);
+  const st = fs.statSync(abs);
+  if (st.size <= 0) throw new Error(`빈 파일이 저장됨: ${abs}`);
+  return {
+    kind,
+    path: abs,
+    name: path.basename(abs),
+    mimeType: mimeTypeForFile(abs),
+    bytes: st.size,
+    sha256: sha256(abs),
+  };
+}
+
+// 공고 첨부파일 중 '공고문 / 입찰안내서' 위주로 선별 (설계도면·내역서 등 대용량 파일 제외)
+const NOTICE_INCLUDE_RE = /공고문|공고서|입찰공고|재공고|정정공고|입찰안내서|입찰유의서|입찰설명서|공고설명서|입찰안내|참가자격|공고내용|과업안내/;
+const NOTICE_EXCLUDE_RE = /설계도면|도면|시방서|물량내역|내역서|공내역|단가산출|단가표|수량산출|일위대가|안전보건|청렴|서약서|각서|자기평가|산출내역|설계서|예정공정|조감도|위치도|부록|서식집|참고자료/;
+const DOC_EXT_PRIORITY = { '.pdf': 4, '.hwpx': 3, '.hwp': 2, '.docx': 1, '.doc': 1 };
+
+function parseSizeBytes(sizeText) {
+  if (typeof sizeText === 'number' && Number.isFinite(sizeText)) return sizeText;
+  const s = String(sizeText || '').trim().toUpperCase();
+  const m = s.match(/([\d,.]+)\s*(B|KB|MB|GB)?/);
+  if (!m) return null;
+  const num = Number(m[1].replace(/,/g, ''));
+  if (!Number.isFinite(num)) return null;
+  const mult = { B: 1, KB: 1024, MB: 1024 * 1024, GB: 1024 * 1024 * 1024 }[m[2] || 'B'] || 1;
+  return Math.round(num * mult);
+}
+
+function selectNoticeAttachments(items, opts = {}) {
+  const maxFiles = opts.maxFiles ?? 3;
+  const maxSingleBytes = opts.maxSingleBytes ?? 10 * 1024 * 1024;
+  const selected = [];
+  const skipped = [];
+
+  const candidates = [];
+  for (const item of items || []) {
+    const name = String(item.name || '').trim();
+    const ext = path.extname(name).toLowerCase();
+    const docType = String(item.docType || '').trim();
+    const sizeBytes = parseSizeBytes(item.sizeBytes ?? item.size);
+    const label = `${docType} ${name}`;
+
+    if (sizeBytes !== null && sizeBytes > maxSingleBytes) {
+      skipped.push({ name, reason: `용량 초과 (${(sizeBytes / 1024 / 1024).toFixed(1)}MB)` });
+      continue;
+    }
+    if (NOTICE_EXCLUDE_RE.test(name)) {
+      skipped.push({ name, reason: '도면·내역·서식 등 제외 대상' });
+      continue;
+    }
+    const isDocExt = Object.prototype.hasOwnProperty.call(DOC_EXT_PRIORITY, ext);
+    const isWhitelisted = NOTICE_INCLUDE_RE.test(label);
+    if (!isDocExt && !isWhitelisted) {
+      skipped.push({ name, reason: `문서 외 확장자 (${ext || '없음'})` });
+      continue;
+    }
+    if (!isDocExt && /\.(zip|rar|7z|egg|alz|dwg|xls|xlsx)$/i.test(ext)) {
+      skipped.push({ name, reason: `압축/도면/엑셀 파일 제외 (${ext})` });
+      continue;
+    }
+    const stem = name.slice(0, ext ? -ext.length : name.length).replace(/\s+/g, '').toLowerCase();
+    let score = (isWhitelisted ? 100 : 0) + (DOC_EXT_PRIORITY[ext] || 0);
+    if (/공고문|공고서|입찰공고/.test(label)) score += 20;
+    if (/입찰안내서|입찰설명서|공고설명서/.test(label)) score += 15;
+    if (/summary/i.test(name)) score -= 10;
+    candidates.push({ item, name, ext, stem, isWhitelisted, score });
+  }
+
+  // 같은 파일명(확장자만 다름, 예: 공고서.hwpx + 공고서.pdf) 중복 제거 → PDF 우선 1개
+  const byStem = new Map();
+  for (const c of candidates) {
+    const prev = byStem.get(c.stem);
+    if (!prev || (DOC_EXT_PRIORITY[c.ext] || 0) > (DOC_EXT_PRIORITY[prev.ext] || 0)) {
+      if (prev) skipped.push({ name: prev.name, reason: `동일 문서 중복 (${c.ext} 우선)` });
+      byStem.set(c.stem, c);
+    } else {
+      skipped.push({ name: c.name, reason: `동일 문서 중복 (${prev.ext} 우선)` });
+    }
+  }
+
+  const deduped = Array.from(byStem.values());
+  const whitelisted = deduped.filter(c => c.isWhitelisted).sort((a, b) => b.score - a.score);
+  const pool = whitelisted.length ? whitelisted : deduped.sort((a, b) => b.score - a.score).slice(0, 2);
+
+  for (const c of pool) {
+    if (selected.length < maxFiles) selected.push(c.item);
+    else skipped.push({ name: c.name, reason: `최대 첨부 수(${maxFiles}건) 초과` });
+  }
+  if (whitelisted.length) {
+    for (const c of deduped) {
+      if (!c.isWhitelisted) skipped.push({ name: c.name, reason: '공고문·입찰안내서 외 일반 첨부' });
+    }
+  }
+  return { selected, skipped };
+}
+
+module.exports = {
+  UA, log, newContext, toWon, sha256, readFieldsInPage, verifyPdfText, fileInfo, withRetry, fatal, todaySlash,
+  sanitizeFilename, mimeTypeForFile, attachmentInfo, parseSizeBytes, selectNoticeAttachments,
+};

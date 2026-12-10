@@ -34,10 +34,11 @@
 | 3 | 상세의 기본정보 표에서 공고번호·입찰건명·설계가격·**예정가격**·개찰일시·기초금액 읽기 |
 | 4 | [출력] → OZ 리포트 뷰어 팝업(`ReportViewCmd.dev`, 리포트 `ozTenderOpenRst.ozr`) |
 | 5 | 뷰어 [인쇄] → 인쇄 대화상자 [확인] → 서버가 `ozprint.pdf` 를 내려줌 (사람이 받는 것과 같은 파일) |
+| 6 | (기본 활성, `--no-notice`로 생략 가능) 전자입찰공고조회 `BidMasterListCmd.dev` → 해당 공고 상세(`BidConstructDetailListCmd.dev`)에서 **요구면허**·**공동수급 방식** 추출, **입찰공고 상세 PDF** 저장 및 **공고문/입찰안내서 붙임파일** 다운로드 |
 
-산출: `LH_<공고번호>-<차수>_개찰결과내역서.pdf` — "개찰결과내역서"(기본정보·복수예비가격·개찰결과 전체, LH 로고)
+산출: `LH_<공고번호>-<차수>_개찰결과내역서.pdf`, `LH_<공고번호>-<차수>_입찰공고상세.pdf`, `LH_<공고번호>-<차수>_붙임_<공고문>.hwp` 등
 
-> 이 PDF는 한글 글꼴을 내장하지 않고 표준 한국어 글꼴(UniKS-UCS2-H)을 참조한다. 한글 Windows의 Acrobat·크롬·Edge에서는 정상 표시된다.
+> 개찰결과내역서 PDF는 한글 글꼴을 내장하지 않고 표준 한국어 글꼴(UniKS-UCS2-H)을 참조한다. 한글 Windows의 Acrobat·크롬·Edge에서는 정상 표시된다.
 
 ### 2.2 나라장터 (`www.g2b.go.kr`) — 공고번호 `R26BK01883284` 형식
 
@@ -50,8 +51,9 @@
 | 5 | 개찰결과 화면 [인쇄하기] → **PDF ①** (투찰업체 순위표, 화면 기본 10건) |
 | 6 | 복수예비가격 및 예정가격 **[보기]** → "예비가격산정결과" 팝업에서 **예정가격**·기초금액 읽기 |
 | 7 | 팝업 [인쇄하기] → 인쇄용 새 창 → **PDF ②** (예정가격 증빙, A4 가로) |
+| 8 | (기본 활성, `--no-notice`로 생략 가능) 열린 세션 그대로 **입찰 > 입찰공고목록** 이동 → `입찰마감제외` 체크 해제 후 공고번호 검색 → 공고상세에서 **업종제한·허용업종·공동수급방식** 추출, **입찰공고 상세 PDF** 저장 및 공고문/입찰설명서 선별 다운로드(`.hwpx`/`.pdf` 중복 시 `.pdf` 우선) |
 
-산출: `나라장터_<공고번호>-<차수>_예비가격산정결과(예정가격).pdf`, `나라장터_<공고번호>-<차수>_개찰결과.pdf`
+산출: `나라장터_<공고번호>-<차수>_개찰결과.pdf`, `나라장터_<공고번호>-<차수>_예비가격산정결과(예정가격).pdf`, `나라장터_<공고번호>-<차수>_입찰공고상세.pdf`, `나라장터_<공고번호>-<차수>_붙임_<공고설명서>.pdf` 등
 
 > 나라장터 [인쇄하기]는 브라우저 인쇄창(`window.print`)을 여는 방식이다. 사람은 크롬 인쇄창에서 "PDF로 저장"을 고르고, 스크립트는 같은 화면을 크롬 엔진의 PDF 저장(`page.pdf`)으로 만든다.
 
@@ -65,11 +67,12 @@
 | 2 | 상단 **입찰 > 공사 > 입찰결과(공사)** (메뉴는 요소 click 이벤트로 연다. 공지 팝업 배경막이 마우스 클릭을 가림) → 공지 팝업 X로 닫기 |
 | 3 | 공고번호 또는 공고명 입력, 공고일자 시작일을 12개월 전으로(사이트 최대 1년) → [검색] |
 | 4 | 목록은 캔버스 그리드(`sc-grid`)라 글자가 DOM에 없다 → 그리드가 이미 받은 데이터(`getDataProvider().getItems()`)로 행을 읽고, 대상이 첫 행이 되도록 공고번호로 다시 검색 |
-| 5 | 첫 행 클릭 → **입찰결과 상세(공사)**: 공고번호·공고일자·공고명·설계금액·추첨예가·**예정가격**·입찰가격 읽기, 공고번호가 요청과 같은지 확인 |
+| 5 | 첫 행 클릭 → **입찰결과 상세(공사)**: 공고번호·공고일자·공고명·설계금액·추첨예가·**예정가격**·입찰가격 읽기, 공고번호가 요청과 같은지 확인 + (기본 활성) **입찰공고·개요 상세 PDF** 저장 |
 | 6 | [입찰실시결과] → "입찰결과" 창: 입찰건명·개찰일시·설계가·예정가격(선정/미선정 예가 15개)·낙찰가격·낙찰자. 상세의 예정가격과 같은지 확인 |
 | 7 | 창의 [인쇄] → **PDF** (A4 가로) |
+| 8 | (기본 활성, `--no-notice`로 생략 가능) 상세 화면의 첨부파일 그리드(`#gridFile`)에서 공고문/입찰안내서 행을 Raonk 다운로드 팝업으로 저장 |
 
-산출: `한국도로공사_<공고번호>_입찰결과.pdf`
+산출: `한국도로공사_<공고번호>_입찰결과.pdf`, `한국도로공사_<공고번호>_입찰공고및상세.pdf`, `한국도로공사_<공고번호>_붙임_<입찰공고문>.hwp` 등
 
 > 도로공사 [인쇄]는 jQuery `printThis`가 결과표를 숨은 iframe에 복사해 브라우저 인쇄를 부르고 곧 iframe을 지우는 방식이다. 스크립트는 그 iframe 내용을 지워지기 전에 붙잡아 같은 스타일로 PDF를 만든다. 인쇄본에는 **공고번호가 찍히지 않고** 입찰건명·개찰일시만 있다(PDF 대조도 이 둘과 예정가격으로 한다).
 > 페이지가 접속 위치 확인용으로 `ipinfo.io`를 부르는데 이 환경에서는 막혀 있다. 동작에는 지장이 없으니 허용하지 않는다.
@@ -77,8 +80,8 @@
 ## 3. 직접 실행
 
 ```bash
-node scripts/bid_result/fetch_bid_result.js lh  2604209                 # 차수 자동(최신)
-node scripts/bid_result/fetch_bid_result.js lh  2604209-01              # 차수 지정
+node scripts/bid_result/fetch_bid_result.js lh  2604209                 # 차수 자동(최신) + 공고상세/공고문 + 공종 자동판별
+node scripts/bid_result/fetch_bid_result.js lh  2604209-01 --no-notice  # 개찰결과 PDF만 수집
 node scripts/bid_result/fetch_bid_result.js g2b R26BK01883284           # 최근 6개월 개찰분에서 검색
 node scripts/bid_result/fetch_bid_result.js g2b R26BK01883284-000 --months 3 --out ./out
 node scripts/bid_result/fetch_bid_result.js g2b --name "고양탄현 A-3BL 아파트 건설공사 2공구"   # 공고명 검색
@@ -88,9 +91,11 @@ node scripts/bid_result/fetch_bid_result.js ex  --name "고속국도 제30호 �
 ```
 
 - `--name`: 사이트 검색 화면의 공고명 칸으로 검색한다. 공고명이 정확히 같은 행을 우선하고, 서로 다른 공고번호가 둘 이상 걸리면 고르지 않고 `AMBIGUOUS`(종료코드 2)로 후보 목록을 돌려준다. 결과 JSON의 `matchedBy`가 `name`/`number`, `raw.nameCandidates`에 공고명 부분 일치 행.
+- `--no-notice`: 입찰공고 상세 화면 PDF 및 붙임파일 수집을 생략하고 개찰결과 PDF만 빠르게 받는다.
+- **첨부파일 자동 선별 정책 (`common.js` `selectNoticeAttachments`)**: 공고문·입찰안내서·입찰설명서 위주로 최대 3건(개별 10MB·합계 15MB 이하)만 저장하고, 설계도면·시방서·물량내역서·단가산출서·안전보건대장·자기평가표 등은 자동 제외한다. 같은 파일명의 `.hwpx`/`.pdf` 중복 시 `.pdf` 1건만 받는다.
 
-- 기본 저장 폴더: `data/bid_result/<사이트>_<공고번호>_<날짜_시각>/` (git 미추적) — PDF + `result.json`
-- stdout 결과 JSON 주요 필드: `ok`, `site`, `bidNo`, `bidOrd`, `title`, `openedAt`, **`plannedPrice`**(예정가격, 원), `basePrice`, `designPrice`(LH), `agency`/`demandAgency`(나라장터), `files[]`(`path`, `name`, `sha256`, `textCheck`)
+- 기본 저장 폴더: `data/bid_result/<사이트>_<공고번호>_<날짜_시각>/` (git 미추적) — PDF·공고문 붙임파일 + `result.json`
+- stdout 결과 JSON 주요 필드: `ok`, `site`, `bidNo`, `bidOrd`, `title`, `openedAt`, **`basis`**(`label`, `amount`), `plannedPrice`, `basePrice`, `designPrice`(LH/도로공사), `agency`/`demandAgency`(나라장터), `files[]`(`path`, `name`, `mimeType`, `sha256`, `textCheck`), **`notice`**(`ok`, `licenseText`, `jointVentureMethod`, `noticePdf`, `attachments[]`, `skippedAttachments[]`), **`tradeDetection`**(`confidence`, `recommendedSubs`, `trades[]`)
 - 종료코드: `0` 성공 / `2` 공고 없음·입력 오류·공고명 후보 여러 건 / `3` 유찰·비공개·미개찰 / `1` 기타(네트워크 등 — 다시 실행)
 - 네트워크가 불안정해 단계별로 재시도한다(첫 화면 4회, 전체 흐름 3회). 공고 없음·유찰처럼 다시 해도 같은 결과는 재시도하지 않는다.
 
@@ -107,17 +112,19 @@ node scripts/bid_result/fetch_bid_result.js ex  --name "고속국도 제30호 �
 
 | 증상 (stderr 로그) | 원인 후보 | 고칠 곳 |
 |---|---|---|
-| `form[name="sform"]` 대기 시간 초과 | LH 목록 화면 개편 | `lh.js` `searchList()` |
+| `form[name="sform"]` 대기 시간 초과 | LH 목록 화면 개편 | `lh.js` `searchList()` / `collectLhNotice()` |
 | `input[value="출력"]` / `input.btnPRINT` 대기 초과 | LH 출력 버튼·OZ 뷰어 변경 | `lh.js` 출력 단계 |
 | `나라장터 첫 화면을 열지 못했습니다` | 접속 불안정 또는 메인 개편 | 다시 실행 → 반복되면 `g2b.js` `SEL.gnbBid` |
-| 메뉴 클릭 후 `ibxBidPbancNo` 대기 초과 | 메뉴 위치 변경 | `g2b.js` `SEL.menuOpeningResult` (입찰 > 입찰개찰/낙찰 > 개찰결과분류조회) |
+| 메뉴 클릭 후 `ibxBidPbancNo` 대기 초과 | 메뉴 위치 변경 | `g2b.js` `SEL.menuOpeningResult` / `SEL.menuNoticeList` |
 | `godsBtnRsvePrce` 대기 초과 / 예정가격 못 읽음 | 개찰결과 화면·팝업 구조 변경 | `g2b.js` `SEL.rsveViewBtn`, `SEL.rsvePopup`, `RSVE_KEYS` |
+| 나라장터 `notice.ok: false` / 첨부파일 미수집 | 입찰공고목록 검색·첨부 테이블 ID 변경 | `g2b.js` `SEL.notice*`, `collectG2bNotice()` |
 | `공고번호 불일치` | 다른 공고가 열림 (검색 조건 미반영) | 메일 발송 금지. 다시 실행, 반복되면 검색 단계 점검 |
 | `검색 칸(…)을 찾지 못했습니다` | 도로공사 검색 화면 라벨(공고번호·공고명·공고일자) 변경 | `ex.js` `search()` |
 | `입찰결과 상세(공고번호 …)가 열리지 않았습니다` | 도로공사 그리드 행 높이·위치 변경 | `ex.js` `openFirstRow()`의 헤더 높이 후보 |
 | `인쇄 내용을 붙잡지 못했습니다` | 도로공사 인쇄 방식(printThis) 변경 | `ex.js` [인쇄] 단계 |
+| 도로공사 붙임파일 다운로드 실패 | `#gridFile` 또는 Raonk 팝업 구조 변경 | `ex.js` `downloadExAttachments()` |
 
-나라장터 화면 요소 ID(`mf_wfm_container_…`)는 WebSquare가 붙인 것이라 개편 때 바뀔 수 있다. 바뀌면 개찰결과분류조회 화면을 열어 새 ID를 확인해 `SEL`만 고치면 된다.
+나라장터 화면 요소 ID(`mf_wfm_container_…`)는 WebSquare가 붙인 것이라 개편 때 바뀔 수 있다. 바뀌면 개찰결과분류조회·입찰공고목록 화면을 열어 새 ID를 확인해 `SEL`만 고치면 된다.
 
 ## 6. 비교 기준 금액
 
@@ -143,29 +150,29 @@ node scripts/bid_result/fetch_bid_result.js ex  --name "고속국도 제30호 �
 
 ## 7. 공종 자동 판별 · 시공능력평가액 원스톱 대조 · HTML 확인화면 캡처
 
-입찰공고 상세 텍스트·붙임파일(PDF/HWPX/HWP/DOCX/TXT)·개찰결과 공고명에서 23개 표준 공종(중분류)을 자동 판별하고, 개찰결과 기준금액(`basis.amount`)과 시공능력 데이터를 대조해 **요약표** 및 **HTML 확인화면(PDF A4 가로 · PNG)**을 생성할 수 있다.
+`fetch_bid_result.js`가 수집한 `result.json`에는 이미 `notice`(업종제한 텍스트 + 공고문 붙임파일)와 `tradeDetection`이 포함되어 있으므로, `--auto-sub` 옵션만으로 공종을 자동 연동해 **요약표** 및 **HTML 확인화면(PDF A4 가로 · PNG)**을 생성할 수 있다.
 
 ```bash
 # ① 공종 자동 판별 단독 실행 (1순위: 상세공고 업종제한 → 2순위: 붙임 공고문 입찰참가자격 → 3순위: 공고명 추정)
-python3 scripts/detect_trade.py --notice-text "업종제한: 토목건축공사업(0001)"
-python3 scripts/detect_trade.py --bid-json data/bid_result/.../result.json --attachment 입찰공고문.hwpx
+python3 scripts/detect_trade.py --notice-text "업종제한: 토목건축공사업(0003)"
+python3 scripts/detect_trade.py --bid-json data/bid_result/.../result.json
 
-# ② 수치 대조 요약표 (단독 / 공동수급체 지분율 선택, --auto-sub 또는 --attachment 연동)
+# ② 수치 대조 요약표 (단독 / 공동수급체 지분율 선택, result.json의 공고상세·붙임파일 자동 연동)
 python3 scripts/check_capability.py --bid-json data/bid_result/.../result.json --company "삼성물산:60" --company "현대건설:40" --auto-sub
-python3 scripts/check_capability.py --bid-json data/bid_result/.../result.json --company "현대건설" --attachment 입찰공고문.hwp
+python3 scripts/check_capability.py --bid-json data/bid_result/.../result.json --company "현대건설" --attachment 추가공고문.hwp
 
 # 기준금액 직접 입력 (--amount 원 / --amount-m 백만원)
 python3 scripts/check_capability.py --amount 150000000000 --company "현대건설" --sub 토목건축
 
 # ③ 조회기 HTML 확인화면 자동 캡처 (PDF + PNG 동시 저장, 오프라인 동작)
-node scripts/bid_result/capture_capability_html.js --bid-json data/bid_result/.../result.json --company "삼성물산" --company "현대건설" --attachment 입찰공고문.hwpx --format both
+node scripts/bid_result/capture_capability_html.js --bid-json data/bid_result/.../result.json --company "삼성물산:60" --company "현대건설:40" --auto-sub --format both
 node scripts/bid_result/capture_capability_html.js --amount 150000000000 --company "현대건설" --sub 토목건축 --format pdf
 ```
 
-- `detect_trade.py`: 23개 표준 중분류 매핑(구 전문건설 업종명·주력분야·가스시설시공업 등 포함), `전기공사업법` 등 법령명 및 `(...제외)` 괄호 오탐 방지, 입찰참가자격 조항 우선 발췌, 판별 단계(`상세공고 확정`/`공고문 확정`/`공고명 추정`)와 근거 문장을 함께 출력한다.
+- `detect_trade.py`: 23개 표준 중분류 매핑(구 전문건설 업종명·주력분야·가스시설시공업·한컴 HWP 가운뎃점 유니코드 포함), `전기공사업법` 등 법령명 및 `(...제외)` 괄호 오탐 방지, 입찰참가자격 조항 우선 발췌, 판별 단계(`상세공고 확정`/`공고문 확정`/`공고명 추정`)와 근거 문장을 함께 출력한다.
 - `check_capability.py`: 단독이행(`--contract-type standalone`)과 공동수급(`--company` 여러 개 반복)을 모두 지원한다. 공동수급 시 구성원별 단독충족·지분충족·지분 합계(100%) 검증·구성원 단순합산 참고치를 함께 요약하며, 동명이사(서로 다른 대표자·소재지·등록번호)가 여러 건 나오면 주의 경고를 표시한다.
 - `capture_capability_html.js`: 로컬 `(<연도>) 건설업시공능력평가 조회_v5.html`을 Playwright로 열어 공고 정보·이행방식(단독/공동수급 구성원)·자동 판별 공종 배너·업체명(최대 10개)·공종·기준금액을 자동 입력·검색한 뒤 `시공능력확인_<라벨>.pdf`(A4 가로)와 `시공능력확인_<라벨>.png`(전체 화면)를 생성한다 (`--format both|pdf|png`).
-- **메일 4종 풀패키지 첨부 순서**: ① 입찰공고 상세 화면 PDF(확보 시) → ② 입찰공고문 붙임파일(공고서 우선, 대용량 도면/내역서 제외) → ③ 개찰결과 PDF → ④ 시공능력평가액 확인화면(PDF·PNG).
+- **메일 4종 풀패키지 첨부 순서**: ① 입찰공고 상세 화면 PDF(`notice.noticePdf`) → ② 입찰공고문 붙임파일(`notice.attachments[]`, 공고서·입찰안내서 우선, 대용량 도면/내역서 자동 제외) → ③ 개찰결과 PDF(`files[]`) → ④ 시공능력평가액 확인화면(`시공능력확인_*.pdf`/`.png`).
 
 ## 8. 한계
 
