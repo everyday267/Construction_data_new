@@ -5,6 +5,7 @@
   "description": "건설업 시공능력평가 통합 조회 및 발주처(LH·나라장터·도로공사) 개찰결과 PDF 수집",
   "scripts": {
     "bid:fetch": "node scripts/bid_result/fetch_bid_result.js",
+    "capability:capture": "node scripts/bid_result/capture_capability_html.js",
     "test": "node --test tests/test_bid_result.js"
   },
   "dependencies": {

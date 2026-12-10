@@ -9,7 +9,7 @@
 `(<연도>) 건설업시공능력평가 조회_v5.html` — 브라우저로 열면 바로 동작 (서버·설치 불필요, 오프라인 가능, 경량 압축 약 11.6MB)
 
 - 업체명 최대 10개 동시 검색 (부분일치 · `(주)`/주식회사/공백 무시 정규화 · 여러 줄 일괄 붙여넣기)
-- 공종 최대 3개 필터, 등록번호 컬럼 표시, 컬럼 정렬, 행 제외(정렬·CSV 반영), CSV 내보내기
+- 공종 최대 3개 필터, 등록번호 컬럼 표시, 컬럼 정렬, 행 제외(정렬·CSV 반영), **`[인쇄 / PDF]`**(A4 가로), CSV 내보내기
 - 비교 기준금액 입력(`백만원` / `원` 단위 전환) 시 충족/미달·배수·차액 자동 판정
 - 데이터에 사업자번호가 있으면 컬럼 자동 표시 (없으면 숨김)
 
@@ -26,7 +26,7 @@
 
 ```bash
 pip install -r requirements.txt
-npm install                                      # 개찰결과 수집기 사용 시 (Playwright)
+npm install                                      # 개찰결과 수집·HTML 캡처 사용 시 (Playwright)
 
 python3 scripts/convert_raw.py                   # RAW_new/ 원본 → raw/*.csv
 python3 scripts/convert_electrical.py            # data/keca/keca_result.csv → raw/electrical.csv
@@ -38,7 +38,7 @@ python3 scripts/build_html.py --year 2026        # → "(2026) 건설업시공�
 
 ```bash
 python3 -m unittest discover -s tests -p "test_*.py"   # 파이프라인·원스톱 대조 테스트
-npm test                                               # 개찰결과 유틸·CLI 검증 테스트
+npm test                                               # 개찰결과 유틸·CLI·캡처 검증 테스트
 ```
 
 ## 업데이트 주기
@@ -47,7 +47,7 @@ npm test                                               # 개찰결과 유틸·CL
 
 ## 개찰결과 PDF 수집 · 시공능력 원스톱 대조 · 메일 발송
 
-Claude에게 "LH 2604209 개찰결과 김과장(abc@회사.com)에게 보내줘", "나라장터 R26BK01883284 개찰결과 보내줘", "도로공사 ○○ 건설공사(제1공구) 개찰결과 보내줘"처럼 말하면(공고번호나 공고명), 사이트 화면에서 시공능력 비교 기준 금액(나라장터: 추정금액, LH·도로공사: 예정가격)을 확인하고 **[인쇄] 화면 PDF**를 첨부해 Gmail로 보냅니다 (API 미사용).
+Claude에게 "LH 2604209 개찰결과 김과장(abc@회사.com)에게 보내줘", "나라장터 R26BK01883284 개찰결과랑 현대건설 시공능력 확인해서 보내줘"처럼 말하면(공고번호나 공고명), 사이트 화면에서 비교 기준 금액(나라장터: 추정금액, LH·도로공사: 예정가격)과 **[인쇄] PDF**를 받고, 필요 시 **시공능력 HTML 확인화면(PDF·PNG)**까지 함께 첨부해 Gmail로 보냅니다 (API 미사용).
 
 ```bash
 # 1) 개찰결과 기준금액 + PDF 수집
@@ -58,6 +58,9 @@ node scripts/bid_result/fetch_bid_result.js ex  202607709
 # 2) 수집 결과(또는 직접 입력 금액) ↔ 시공능력평가액 원스톱 대조 (단독/공동수급체 지분)
 python3 scripts/check_capability.py --bid-json data/bid_result/.../result.json --company "삼성물산:60" --company "현대건설:40" --sub 토목건축
 python3 scripts/check_capability.py --amount 150000000000 --company "현대건설" --sub 토목건축
+
+# 3) 시공능력 HTML 확인화면 자동 캡처 (PDF + PNG 동시 생성, 메일 첨부용)
+node scripts/bid_result/capture_capability_html.js --bid-json data/bid_result/.../result.json --company "삼성물산" --company "현대건설" --sub 토목건축 --format both
 ```
 
 상세: [docs/bid_result.md](docs/bid_result.md) · 절차서: `.claude/skills/bid-result-mail/SKILL.md`

@@ -65,6 +65,26 @@ td.num,td.amt,td.rank,td.ratio{text-align:right}
 .cat-option.selected{background:#e0f2f1;font-weight:700;color:#01696f}
 .cat-option input[type=checkbox]{accent-color:#01696f;width:14px;height:14px}
 .cat-limit-msg{padding:5px 12px;font-size:11px;color:#c0392b;font-weight:700}
+.btn-print{background:#e0f2f1;color:#01696f;font-weight:700}.btn-print:hover{background:#cceae8}
+#contextBanner{display:none;margin:10px 12px 0;padding:8px 14px;background:#f0fdfa;border:1px solid #99f6e4;border-radius:6px;font-size:12px;color:#0f5156;line-height:1.5}
+#contextBanner.show{display:block}
+#printMeta{display:none;font-size:11px;color:#666}
+@page{size:A4 landscape;margin:10mm}
+@media print{
+  body{background:#fff;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  header{padding:8px 14px}
+  .panel{margin:8px 0;padding:10px 12px;border:1px solid #ccc}
+  .btn,.opt-line,.ep-warn,.more-bar,.col-del{display:none !important}
+  .tbl-wrap{margin:6px 0 0;max-height:none !important;overflow:visible !important;border:1px solid #ccc}
+  table{min-width:0;width:100%;font-size:11px}
+  thead{display:table-header-group}
+  thead th{position:static;padding:5px 6px}
+  td{padding:5px 6px;white-space:normal;word-break:keep-all}
+  tr{page-break-inside:avoid}
+  #statusBar{padding:4px 2px}
+  #printMeta{display:inline}
+  #contextBanner.show{margin:6px 0 0}
+}
 </style>
 </head>
 <body>
@@ -72,6 +92,8 @@ td.num,td.amt,td.rank,td.ratio{text-align:right}
   <h1>(2026) 건설업시공능력평가 조회_v5 <span style="font-size:11px;font-weight:400;color:#a8dde0;margin-left:6px">기준: 2026년 공시 · 매년 8월 2일 갱신</span></h1>
   <span id="totalBadge">데이터 로딩 중...</span>
 </header>
+
+<div id="contextBanner"></div>
 
 <div class="panel">
   <div class="row">
@@ -109,12 +131,13 @@ td.num,td.amt,td.rank,td.ratio{text-align:right}
     </div>
     <div>
       <button type="button" class="btn btn-primary" onclick="doSearch()">검  색</button>
+      <button type="button" class="btn btn-print" onclick="printResult()" style="margin-left:6px" title="현재 조회 결과를 A4 가로 인쇄 또는 PDF로 저장">인쇄 / PDF</button>
       <button type="button" class="btn btn-export" onclick="exportCSV()" style="margin-left:6px">CSV 내보내기</button>
     </div>
   </div>
 </div>
 
-<div id="statusBar"><span>데이터 초기화 중...</span></div>
+<div id="statusBar"><span id="statusText">데이터 초기화 중...</span><span id="printMeta"></span></div>
 
 <div class="tbl-wrap">
 <table id="resultTable">
@@ -131,7 +154,7 @@ td.num,td.amt,td.rank,td.ratio{text-align:right}
       <th class="amt" data-col="amt" onclick="sortBy('amt')">평가액(백만원)</th>
       <th id="thRatio" class="ratio" data-col="ratio" onclick="sortBy('ratio')" style="display:none">기준대비(배수/차액)</th>
       <th class="rank" data-col="rank" onclick="sortBy('rank')">공종내순위</th>
-      <th style="width:52px;cursor:default">제외</th>
+      <th class="col-del" style="width:52px;cursor:default">제외</th>
     </tr>
   </thead>
   <tbody id="tbody"><tr><td colspan="12" class="loader">데이터 로딩 중... 잠시만 기다려주세요</td></tr></tbody>
@@ -240,7 +263,7 @@ function attachNameInputEvents(input){
   });
   if(!HAS_BIZNO) document.getElementById('thBizno').style.display = 'none';
   document.getElementById('totalBadge').textContent = `총 ${RAW.length.toLocaleString()}건`;
-  document.getElementById('statusBar').textContent = '데이터 로드 완료. 업체명 또는 공종을 선택하고 검색하세요.';
+  document.getElementById('statusText').textContent = '데이터 로드 완료. 업체명 또는 공종을 선택하고 검색하세요.';
   document.getElementById('tbody').innerHTML = `<tr><td colspan="${getColSpan()}" class="loader">업체명을 입력하거나 공종을 선택 후 [검색]을 누르세요.</td></tr>`;
 })();
 
@@ -408,14 +431,21 @@ function updateAfterEpChange(){
   updateStatusBar();
 }
 
+function formatNowKst(){
+  const d = new Date();
+  const pad = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
 function updateStatusBar(){
   const epText = lastEpMillion != null
     ? `  |  기준금액: ${Math.round(lastEpMillion).toLocaleString('ko-KR')} 백만원 (${Math.round(lastEpMillion * 1000000).toLocaleString('ko-KR')}원)`
     : '';
   const shown = Math.min(renderLimit, filtered.length);
   const partialNote = filtered.length > shown ? ` (${shown.toLocaleString()}건 표시 중)` : '';
-  document.getElementById('statusBar').textContent =
+  document.getElementById('statusText').textContent =
     `"${lastQueryLabel}" 검색 결과: ${filtered.length.toLocaleString()}건${partialNote}${epText}`;
+  document.getElementById('printMeta').textContent = `출력일시: ${formatNowKst()}`;
 }
 
 function doSearch(){
@@ -437,7 +467,7 @@ function doSearch(){
   sortRev = false;
   updateSortHeaders();
 
-  document.getElementById('statusBar').textContent = '검색 중...';
+  document.getElementById('statusText').textContent = '검색 중...';
 
   setTimeout(() => {
     const result = [];
@@ -531,7 +561,7 @@ function renderTable(){
       <td class="amt">${amt}</td>
       ${ratioTd}
       <td class="rank">${r.rank != null ? r.rank.toLocaleString('ko-KR') : '-'}</td>
-      <td style="text-align:center"><button type="button" class="btn-row-del" onclick="removeResultRow(${i})" title="이 행 제외">✕</button></td>
+      <td class="col-del" style="text-align:center"><button type="button" class="btn-row-del" onclick="removeResultRow(${i})" title="이 행 제외">✕</button></td>
     </tr>`);
   }
   tbody.innerHTML = parts.join('');
@@ -545,6 +575,24 @@ function renderTable(){
   } else {
     moreBar.style.display = 'none';
   }
+}
+
+function setContextBanner(lines){
+  const el = document.getElementById('contextBanner');
+  if(!lines || !lines.length){ el.classList.remove('show'); el.innerHTML = ''; return; }
+  el.innerHTML = lines.map(l => `<div>${esc(l)}</div>`).join('');
+  el.classList.add('show');
+}
+
+function printResult(){
+  if(!filtered.length){ alert('인쇄할 검색 결과가 없습니다.'); return; }
+  if(filtered.length > renderLimit && filtered.length <= 2000){
+    renderLimit = filtered.length;
+    renderTable();
+    updateStatusBar();
+  }
+  document.getElementById('printMeta').textContent = `출력일시: ${formatNowKst()}`;
+  window.print();
 }
 
 function updateSortHeaders(){
