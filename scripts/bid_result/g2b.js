@@ -122,7 +122,7 @@ async function fetchG2B({ bidNo, bidOrd, bidName, months = 6, outDir, browser })
       await page.$eval(inputSel, el => { el.dispatchEvent(new Event('change', { bubbles: true })); el.blur(); });
       const typed = await page.inputValue(inputSel);
       if (typed !== query) throw new Error(`${bidNo ? '공고번호' : '공고명'} 입력 실패 (입력칸 값: ${typed})`);
-      log(`${bidNo ? '공고번호' : '공고명'}으로 검색: ${query}`);
+      log(`${bidNo ? '공고번호로' : '공고명으로'} 검색: ${query}`);
       await jsClick(page, SEL.searchBtn);
 
       // 검색 직후엔 이전(빈) 목록의 "데이터가 없음"이 잠시 남아 있으므로, 없음 판정은 8초 이상 지난 뒤에만 한다

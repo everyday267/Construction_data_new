@@ -1,11 +1,11 @@
-# 개찰결과 PDF 수집·메일 발송 (LH e-Bid · 나라장터)
+# 개찰결과 PDF 수집·메일 발송 (LH e-Bid · 나라장터 · 한국도로공사)
 
 | 항목 | 내용 |
 |---|---|
-| 목적 | 업체 시공능력평가액과 비교할 **기준 금액**(나라장터: 추정금액, LH: 예정가격) 확인 + 그 근거로 발주처 사이트 **개찰결과 인쇄본(PDF)** 을 메일에 첨부해 송부 |
+| 목적 | 업체 시공능력평가액과 비교할 **기준 금액**(나라장터: 추정금액, LH·도로공사: 예정가격) 확인 + 그 근거로 발주처 사이트 **개찰결과 인쇄본(PDF)** 을 메일에 첨부해 송부 |
 | 방식 | API 미사용. 사람이 화면에서 하는 순서(검색 → 개찰결과 열기 → 인쇄)를 헤드리스 크롬(Playwright)으로 재현 |
 | 실행 | Claude에게 "LH 2604209 개찰결과 김과장(abc@회사.com)에게 보내줘" → 스킬 `.claude/skills/bid-result-mail` 이 처리 |
-| 스크립트 | `scripts/bid_result/fetch_bid_result.js` (+ `lh.js`, `g2b.js`, `common.js`) |
+| 스크립트 | `scripts/bid_result/fetch_bid_result.js` (+ `lh.js`, `g2b.js`, `ex.js`, `common.js`) |
 | 작성 | 2026-12-07 |
 
 ---
@@ -55,6 +55,25 @@
 
 > 나라장터 [인쇄하기]는 브라우저 인쇄창(`window.print`)을 여는 방식이다. 사람은 크롬 인쇄창에서 "PDF로 저장"을 고르고, 스크립트는 같은 화면을 크롬 엔진의 PDF 저장(`page.pdf`)으로 만든다.
 
+### 2.3 한국도로공사 전자조달 (`ebid.ex.co.kr`) — 공고번호 숫자 9자리 (예 `202607709`)
+
+고속국도 건설공사 등 한국도로공사 발주 공사는 나라장터가 아니라 이 시스템에 있다 (2026-12-10 확인: "서산~영덕선(세종~청주)" 1·3·4공구).
+
+| 단계 | 화면 / 동작 |
+|---|---|
+| 1 | 첫 화면 접속 → 화면 부품 로딩(약 15초, `body[unresolved]` 해제 대기) |
+| 2 | 상단 **입찰 > 공사 > 입찰결과(공사)** (메뉴는 요소 click 이벤트로 연다. 공지 팝업 배경막이 마우스 클릭을 가림) → 공지 팝업 X로 닫기 |
+| 3 | 공고번호 또는 공고명 입력, 공고일자 시작일을 12개월 전으로(사이트 최대 1년) → [검색] |
+| 4 | 목록은 캔버스 그리드(`sc-grid`)라 글자가 DOM에 없다 → 그리드가 이미 받은 데이터(`getDataProvider().getItems()`)로 행을 읽고, 대상이 첫 행이 되도록 공고번호로 다시 검색 |
+| 5 | 첫 행 클릭 → **입찰결과 상세(공사)**: 공고번호·공고일자·공고명·설계금액·추첨예가·**예정가격**·입찰가격 읽기, 공고번호가 요청과 같은지 확인 |
+| 6 | [입찰실시결과] → "입찰결과" 창: 입찰건명·개찰일시·설계가·예정가격(선정/미선정 예가 15개)·낙찰가격·낙찰자. 상세의 예정가격과 같은지 확인 |
+| 7 | 창의 [인쇄] → **PDF** (A4 가로) |
+
+산출: `한국도로공사_<공고번호>_입찰결과.pdf`
+
+> 도로공사 [인쇄]는 jQuery `printThis`가 결과표를 숨은 iframe에 복사해 브라우저 인쇄를 부르고 곧 iframe을 지우는 방식이다. 스크립트는 그 iframe 내용을 지워지기 전에 붙잡아 같은 스타일로 PDF를 만든다. 인쇄본에는 **공고번호가 찍히지 않고** 입찰건명·개찰일시만 있다(PDF 대조도 이 둘과 예정가격으로 한다).
+> 페이지가 접속 위치 확인용으로 `ipinfo.io`를 부르는데 이 환경에서는 막혀 있다. 동작에는 지장이 없으니 허용하지 않는다.
+
 ## 3. 직접 실행
 
 ```bash
@@ -64,6 +83,8 @@ node scripts/bid_result/fetch_bid_result.js g2b R26BK01883284           # 최근
 node scripts/bid_result/fetch_bid_result.js g2b R26BK01883284-000 --months 3 --out ./out
 node scripts/bid_result/fetch_bid_result.js g2b --name "고양탄현 A-3BL 아파트 건설공사 2공구"   # 공고명 검색
 node scripts/bid_result/fetch_bid_result.js lh  --name "남양주진접2 A-1BL 아파트 가스시설공사"
+node scripts/bid_result/fetch_bid_result.js ex  202607709                      # 한국도로공사
+node scripts/bid_result/fetch_bid_result.js ex  --name "고속국도 제30호 서산~영덕선(세종~청주) 건설공사(제1공구)" --months 12
 ```
 
 - `--name`: 사이트 검색 화면의 공고명 칸으로 검색한다. 공고명이 정확히 같은 행을 우선하고, 서로 다른 공고번호가 둘 이상 걸리면 고르지 않고 `AMBIGUOUS`(종료코드 2)로 후보 목록을 돌려준다. 결과 JSON의 `matchedBy`가 `name`/`number`, `raw.nameCandidates`에 공고명 부분 일치 행.
@@ -79,7 +100,7 @@ node scripts/bid_result/fetch_bid_result.js lh  --name "남양주진접2 A-1BL �
 |---|---|
 | 런타임 | Node.js + `playwright` (Chromium). 클라우드 세션엔 기본 설치. 로컬 PC는 `npm i playwright && npx playwright install chromium` |
 | PDF 대조(선택) | `python3` + `pypdf`. 없으면 `textCheck.checked=false` 로 표시되고 Claude가 PDF를 직접 열어 확인 |
-| 네트워크 허용 | `ebid.lh.or.kr`, `www.g2b.go.kr`, `sso.g2b.go.kr` (클라우드 환경 "Dd"에 2026-12-07 추가함) |
+| 네트워크 허용 | `ebid.lh.or.kr`, `www.g2b.go.kr`, `sso.g2b.go.kr` (클라우드 환경 "Dd"에 2026-12-07 추가), `ebid.ex.co.kr` (2026-12-10 추가) |
 | 메일 | Claude 세션에 연결된 Gmail 커넥터 (별도 SMTP 설정 없음) |
 
 ## 5. 사이트가 바뀌어 깨질 때
@@ -92,6 +113,9 @@ node scripts/bid_result/fetch_bid_result.js lh  --name "남양주진접2 A-1BL �
 | 메뉴 클릭 후 `ibxBidPbancNo` 대기 초과 | 메뉴 위치 변경 | `g2b.js` `SEL.menuOpeningResult` (입찰 > 입찰개찰/낙찰 > 개찰결과분류조회) |
 | `godsBtnRsvePrce` 대기 초과 / 예정가격 못 읽음 | 개찰결과 화면·팝업 구조 변경 | `g2b.js` `SEL.rsveViewBtn`, `SEL.rsvePopup`, `RSVE_KEYS` |
 | `공고번호 불일치` | 다른 공고가 열림 (검색 조건 미반영) | 메일 발송 금지. 다시 실행, 반복되면 검색 단계 점검 |
+| `검색 칸(…)을 찾지 못했습니다` | 도로공사 검색 화면 라벨(공고번호·공고명·공고일자) 변경 | `ex.js` `search()` |
+| `입찰결과 상세(공고번호 …)가 열리지 않았습니다` | 도로공사 그리드 행 높이·위치 변경 | `ex.js` `openFirstRow()`의 헤더 높이 후보 |
+| `인쇄 내용을 붙잡지 못했습니다` | 도로공사 인쇄 방식(printThis) 변경 | `ex.js` [인쇄] 단계 |
 
 나라장터 화면 요소 ID(`mf_wfm_container_…`)는 WebSquare가 붙인 것이라 개편 때 바뀔 수 있다. 바뀌면 개찰결과분류조회 화면을 열어 새 ID를 확인해 `SEL`만 고치면 된다.
 
@@ -101,6 +125,7 @@ node scripts/bid_result/fetch_bid_result.js lh  --name "남양주진접2 A-1BL �
 |---|---|---|
 | 나라장터 | 추정금액(공사예정금액) | 아래 근거 조문에 따름 (2026-12-09) |
 | LH | 개찰결과 예정가격 | 부서 업무관행 (2026-12-10) |
+| 한국도로공사 | 입찰결과 예정가격 | 부서 업무관행 (2026-12-10) — 화면에 추정금액·관급자재 없음(설계금액·예정가격만) |
 
 나라장터 기준을 추정금액으로 정한 근거:
 
