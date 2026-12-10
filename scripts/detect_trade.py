@@ -7,7 +7,7 @@
   3순위 (low, 공고명 추정): 개찰결과 공고명·구분 키워드 (--bid-json / --title) — 추정 후보만 제시
 
 사용법:
-    python3 scripts/detect_trade.py --notice-text "업종제한: 토목건축공사업(0001)"
+    python3 scripts/detect_trade.py --notice-text "업종제한: 토목건축공사업(0003)"
     python3 scripts/detect_trade.py --attachment 입찰공고문.hwpx --attachment 과업지시서.pdf
     python3 scripts/detect_trade.py --bid-json data/bid_result/.../result.json --attachment 공고문.hwp
     python3 scripts/detect_trade.py --title "남양주진접2 A-1BL 아파트 가스시설공사" --format json
@@ -36,7 +36,7 @@ TRADE_RULES = [
         "formal": [
             r"토목\s*[·ㆍ\-\/]?\s*건축\s*공사업(?!법)",
             r"토건\s*공사업(?!법)",
-            r"업종\s*코드\s*[:：]?\s*0001\b",
+            r"업종\s*코드\s*[:：]?\s*0003\b",
         ],
         "title_hints": [
             r"아파트\s*건설\s*공사",
@@ -98,7 +98,7 @@ TRADE_RULES = [
             r"토공\s*사업(?!법)",
             r"포장\s*공사업(?!법)",
             r"보링\s*[·ㆍ\-\/]?\s*그라우팅(?:\s*[·ㆍ\-\/]?\s*파일)?\s*공사업(?!법)",
-            r"업종\s*코드\s*[:：]?\s*(?:0007|0020|0022)\b",
+            r"업종\s*코드\s*[:：]?\s*(?:0007|0020|0022|4989)\b",
         ],
         "title_hints": [
             r"아스콘\s*포장\s*공사",
@@ -326,7 +326,7 @@ TRADE_RULES = [
         "sub": "토목공사업",
         "formal": [
             r"토목\s*공사업(?!법)",
-            r"업종\s*코드\s*[:：]?\s*0002\b",
+            r"업종\s*코드\s*[:：]?\s*0001\b",
         ],
         "title_hints": [
             r"고속국도.*건설\s*공사",
@@ -340,7 +340,7 @@ TRADE_RULES = [
         "sub": "건축공사업",
         "formal": [
             r"건축\s*공사업(?!법)",
-            r"업종\s*코드\s*[:：]?\s*0003\b",
+            r"업종\s*코드\s*[:：]?\s*0002\b",
         ],
         "title_hints": [
             r"(?:청사|학교|도서관|체육관|병원|공장|물류센터)\s*(?:신축|증축|개축|리모델링)\s*공사",
@@ -737,6 +737,17 @@ def _spans_overlap(span, used_spans):
     return any(s1 < e2 and s2 < e1 for s2, e2 in used_spans)
 
 
+MIDDLE_DOT_TRANS = str.maketrans({
+    "\u22c5": "·",  # ⋅ DOT OPERATOR (한컴 HWP 기본 가운뎃점)
+    "\u2024": "·",  # ․ ONE DOT LEADER
+    "\u318d": "·",  # ㆍ HANGUL LETTER ARAEA
+    "\uff65": "·",  # ･ HALFWIDTH KATAKANA MIDDLE DOT
+    "\u2219": "·",  # ∙ BULLET OPERATOR
+    "\u2022": "·",  # • BULLET
+    "\u30fb": "·",  # ・ KATAKANA MIDDLE DOT
+})
+
+
 def scan_text_for_trades(text, mode="formal"):
     """텍스트에서 23개 표준 공종 패턴을 스캔한다.
     mode='formal': 정식 법정 업종명·구 업종명·업종코드 스캔
@@ -744,8 +755,10 @@ def scan_text_for_trades(text, mode="formal"):
     """
     if not text or not text.strip():
         return [], []
+    # 한컴 HWP의 다양한 가운뎃점 유니코드(⋅, ․, ㆍ 등)를 표준 '·'로 1:1 치환 (인덱스 유지)
+    normalized = text.translate(MIDDLE_DOT_TRANS)
     # '(...제외)' 괄호 안 텍스트를 동일 길이 공백으로 마스킹해 오탐 차단 (인덱스 유지)
-    masked = PAREN_EXCLUDE_RE.sub(lambda m: " " * len(m.group(0)), text)
+    masked = PAREN_EXCLUDE_RE.sub(lambda m: " " * len(m.group(0)), normalized)
 
     used_spans = []
     found = {}
@@ -809,14 +822,17 @@ def detect_trades(notice_texts=None, attachments=None, bid_json=None, title=None
             bid_title = bid_json["title"]
         if bid_json.get("category"):
             bid_category = bid_json["category"]
-        # 향후 fetch_bid_result.js가 공고 상세 정보를 채울 경우 자동 활용
+        # fetch_bid_result.js가 수집한 입찰공고 상세·붙임파일 자동 활용
         notice_obj = bid_json.get("notice") or {}
         if isinstance(notice_obj, dict):
-            for k in ("licenseLimit", "tradeText", "text"):
+            for k in ("licenseText", "licenseLimit", "tradeText", "text"):
                 if notice_obj.get(k):
                     notice_texts.append(str(notice_obj[k]))
             for ap in notice_obj.get("attachments") or []:
-                p = Path(ap)
+                ap_path = ap.get("path") if isinstance(ap, dict) else ap
+                if not ap_path:
+                    continue
+                p = Path(ap_path)
                 if p.exists() and p not in attachments:
                     attachments.append(p)
 

@@ -45,25 +45,22 @@ npm test                                               # 개찰결과 유틸·CL
 
 **매년 8월 2일** (시공능력평가 연간 공시 직후). GitHub Actions가 해당일에 갱신 체크리스트 이슈를 자동 생성합니다 (`.github/workflows/annual-update-reminder.yml`). 절차는 PRD §9 참고.
 
-## 개찰결과 PDF 수집 · 시공능력 원스톱 대조 · 메일 발송
+## 개찰결과 · 입찰공고 PDF 수집 · 시공능력 원스톱 대조 · 4종 일괄 메일 발송
 
-Claude에게 "LH 2604209 개찰결과 김과장(abc@회사.com)에게 보내줘", "나라장터 R26BK01883284 개찰결과랑 현대건설 시공능력 확인해서 보내줘"처럼 말하면(공고번호나 공고명), 사이트 화면에서 비교 기준 금액(나라장터: 추정금액, LH·도로공사: 예정가격)과 **[인쇄] PDF**를 받고, 필요 시 **시공능력 HTML 확인화면(PDF·PNG)**까지 함께 첨부해 Gmail로 보냅니다 (API 미사용).
+Claude에게 "LH 2604209 개찰결과 김과장(abc@회사.com)에게 보내줘", "나라장터 R26BK01883284 개찰결과랑 삼성물산(60%)·현대건설(40%) 시공능력 확인해서 공고문까지 한 번에 보내줘"처럼 말하면(공고번호나 공고명), LH·나라장터·도로공사 3개 사이트에서 **① 입찰공고 상세 화면 PDF**, **② 공고문/입찰안내서 붙임파일**, **③ 개찰결과 PDF(기준금액)**를 자동 수집·공종 판별하고, **④ 시공능력 HTML 확인화면(PDF·PNG)**까지 한 통의 Gmail로 발송합니다 (API 미사용).
 
 ```bash
-# 1) 개찰결과 기준금액 + PDF 수집
+# 1) 개찰결과 + 입찰공고 상세 PDF + 공고문 붙임파일 일괄 수집 및 공종 자동 판별 (--no-notice로 공고 수집 생략 가능)
 node scripts/bid_result/fetch_bid_result.js lh  2604209
 node scripts/bid_result/fetch_bid_result.js g2b R26BK01883284
 node scripts/bid_result/fetch_bid_result.js ex  202607709
 
-# 2) 공종 자동 판별 (상세공고 업종제한 · 붙임파일 PDF/HWPX/HWP/DOCX · 공고명)
-python3 scripts/detect_trade.py --bid-json data/bid_result/.../result.json --attachment 입찰공고문.hwpx
-
-# 3) 수집 결과(또는 직접 입력 금액) ↔ 시공능력평가액 원스톱 대조 (--auto-sub / --attachment 연동)
+# 2) 수집 결과(또는 직접 입력 금액) ↔ 시공능력평가액 원스톱 대조 (단독/공동수급 전원 · --auto-sub 자동 공종 연동)
 python3 scripts/check_capability.py --bid-json data/bid_result/.../result.json --company "삼성물산:60" --company "현대건설:40" --auto-sub
 python3 scripts/check_capability.py --amount 150000000000 --company "현대건설" --sub 토목건축
 
-# 4) 시공능력 HTML 확인화면 자동 캡처 (PDF + PNG 동시 생성, 메일 첨부용)
-node scripts/bid_result/capture_capability_html.js --bid-json data/bid_result/.../result.json --company "삼성물산" --company "현대건설" --attachment 입찰공고문.hwpx --format both
+# 3) 시공능력 HTML 확인화면 자동 캡처 (PDF + PNG 동시 생성, 메일 첨부용)
+node scripts/bid_result/capture_capability_html.js --bid-json data/bid_result/.../result.json --company "삼성물산:60" --company "현대건설:40" --auto-sub --format both
 ```
 
 상세: [docs/bid_result.md](docs/bid_result.md) · 절차서: `.claude/skills/bid-result-mail/SKILL.md`

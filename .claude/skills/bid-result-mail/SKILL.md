@@ -26,7 +26,7 @@ description: LH(e-Bid)·나라장터·한국도로공사 개찰결과를 공고�
 | 검토 대상 업체 (단독 vs 공동수급) | **개찰결과에는 공동수급 구성원 전체가 나오지 않는다.** 시공능력 확인까지 요청받았는데 사용자가 업체명을 주지 않았으면, 개찰결과 대표사/낙찰자 1곳만으로 단정하지 말고 **"단독이행인지, 공동수급 구성원 업체명(및 지분율)이 더 있는지"** 먼저 물어본다. 단독이행이면 1개사, 공동수급이면 사용자가 알려준 **모든 구성원(최대 10개)**을 함께 조회한다. |
 | 보내기 vs 초안 | "보내줘/송부/발송" → 바로 발송. "초안", "확인하고 보낼게" 등 → Gmail 초안만 만든다. |
 
-## 2. 조회·PDF 받기
+## 2. 조회 · 개찰결과 + 입찰공고 상세 PDF + 공고문 붙임파일 일괄 받기
 
 ```bash
 node scripts/bid_result/fetch_bid_result.js lh  2604209          # LH (약 30초~1분)
@@ -36,9 +36,15 @@ node scripts/bid_result/fetch_bid_result.js ex  202607709        # 한국도로�
 node scripts/bid_result/fetch_bid_result.js ex  --name "고속국도 제30호 서산~영덕선(세종~청주) 건설공사(제1공구)"
 ```
 
+- **기본 동작(4종 중 ①②③ 자동 수집 + 공종 자동 판별)**:
+  - `fetch_bid_result.js`는 3개 사이트(LH·나라장터·도로공사) 모두에서 **개찰결과 PDF(`files[]`)**뿐 아니라 **입찰공고 상세 화면 PDF(`notice.noticePdf`)**, **공고문/입찰안내서 위주 붙임파일(`notice.attachments[]`)**, **업종제한 텍스트(`notice.licenseText`)**, **공동수급방식(`notice.jointVentureMethod`)**을 함께 수집한다.
+  - 설계도면·시방서·물량내역서·단가산출서·안전보건대장·자기평가표 등 대용량/비핵심 첨부는 자동 제외하고(최대 3건, 개별 10MB·합계 15MB 제한, 같은 파일명 `.hwpx`+`.pdf` 중복 시 `.pdf` 우선), Gmail 25MB 첨부 한도를 넘기지 않도록 관리한다. 제외된 파일과 사유는 `notice.skippedAttachments[]`에 기록된다.
+  - 수집 직후 `scripts/detect_trade.py`가 `notice.licenseText` → `notice.attachments[]` → `title` 순으로 자동 실행되어 `result.json`의 `tradeDetection`에 기록된다.
+  - 개찰결과 PDF만 빠르게 받고 싶을 때는 `--no-notice` 옵션을 붙인다.
+  - 입찰공고 수집에 일시 오류가 나더라도 개찰결과 수집 자체는 성공(`ok: true`)을 유지하고 `notice.ok: false`로 이유만 남긴다.
+- **공동수급 여부 안내 활용**: `notice.jointVentureMethod`가 `"공동수급불허"` 등으로 확인되면 단독이행 공고임을 참고하되, 공동수급 허용(`"전자 혼합방식"`, 분담이행 등) 공고이거나 값이 비어 있으면 반드시 사용자에게 구성원 전체(및 지분율) 여부를 확인한다.
 - 공고명 검색은 공고명이 정확히 같은 행을 우선 고른다. 서로 다른 공고번호가 둘 이상 걸리면 고르지 않고 `errorCode: AMBIGUOUS`(종료코드 2)로 후보를 돌려준다 → **후보를 사용자에게 보여 주고 어느 건인지 물어본다. 메일은 보내지 않는다.**
 - 공고명 검색으로 찾았으면(`matchedBy: "name"`) 메일 보고 때 찾은 공고번호를 함께 알려 준다. `raw.nameCandidates`에 부분 일치 행이 더 있었으면 그것도 알린다.
-
 - Bash `timeout`은 900000(15분)으로 준다. 진행 로그는 stderr, 결과 JSON은 stdout.
 - 나라장터는 기본으로 개찰일 **최근 6개월** 안에서 찾는다(`--months 1|3|6`). 그보다 오래된 공고는 찾지 못한다고 사용자에게 말한다.
 - 도로공사는 **공고일자 최근 12개월**(사이트 최대 1년) 안에서 찾는다(`--months 1~12`). 공고명 앞의 `[국제입찰]`·`[긴급]` 같은 머리표는 없어도 같은 공고명으로 본다.
@@ -52,22 +58,20 @@ node scripts/bid_result/fetch_bid_result.js ex  --name "고속국도 제30호 �
 4. 각 `files[].textCheck.ok`가 `true` (PDF 안에 공고번호(도로공사는 입찰건명·개찰일시)와 기준 금액·예정가격이 실제로 찍혀 있음)
    - `textCheck.checked`가 `false`면 대조를 못 한 것: PDF를 열어(Read) 값을 눈으로 확인한 뒤 진행
 5. 나라장터에서 `raw.otherRows`가 비어 있지 않으면(같은 공고의 다른 차수·재입찰이 있음) 어느 건을 골랐는지 메일 보내기 전에 사용자에게 알린다.
+6. `notice`가 `ok: false`이면 개찰결과 발송은 가능하되 "입찰공고 상세/붙임파일은 자동 수집 실패(`notice.error`)"를 사용자에게 분명히 알린다.
 
 ## 3-1. 공종 자동 판별 · 시공능력평가액 대조 · HTML 확인화면 캡처 (단독이행 / 공동수급 전원)
 
-사용자가 검토할 업체명(단독이행 1개사 또는 공동수급 구성원 전원·지분율)을 알려준 경우 아래로 **공종 자동 판별 → 구성원 전체 수치 대조표 → HTML 확인화면 증빙(PDF·PNG)**을 만든다.
+`result.json`에 `notice`(업종제한·공고문 붙임파일)가 이미 들어 있으므로, `--auto-sub`만 붙여도 별도 `--attachment` 지정 없이 상세공고·공고문 기반으로 공종을 자동 판별한다. 사용자가 추가 첨부파일을 준 경우에만 `--attachment`를 덧붙인다.
 
 ```bash
-# (선택) 공고문 붙임파일(PDF/HWPX/HWP/DOCX/TXT)이나 상세공고 업종제한 문구로 공종만 먼저 확인
-python3 scripts/detect_trade.py --bid-json <outDir>/result.json [--notice-text "업종제한..."] [--attachment 공고문.hwpx]
-
 # ① 구성원 전체 수치 요약표 (단독: --contract-type standalone / 공동수급: --company 여러 개 반복)
 python3 scripts/check_capability.py --bid-json <outDir>/result.json \
-  --company "삼성물산:60" --company "현대건설:40" [--sub 공종 | --auto-sub] [--attachment 공고문.hwpx]
+  --company "삼성물산:60" --company "현대건설:40" [--sub 공종 | --auto-sub]
 
 # ② HTML 조회기 확인화면 캡처 (구성원 전체를 한 화면에 띄워 PDF+PNG 저장 — --format both|pdf|png)
 node scripts/bid_result/capture_capability_html.js --bid-json <outDir>/result.json \
-  --company "삼성물산:60" --company "현대건설:40" [--sub 공종 | --auto-sub] [--attachment 공고문.hwpx] --format both
+  --company "삼성물산:60" --company "현대건설:40" [--sub 공종 | --auto-sub] --format both
 ```
 
 - **단독 vs 공동수급 주의**:
@@ -99,24 +103,25 @@ node scripts/bid_result/capture_capability_html.js --bid-json <outDir>/result.js
   | 예정가격 (참고) | `plannedPrice` — 나라장터만 (LH·도로공사는 위 기준 행과 같은 값이라 뺀다) |
   | 기초금액 (참고) | `basePrice` |
   | 설계가격/설계금액 (참고) | `designPrice` (LH는 "설계가격", 도로공사는 "설계금액") |
+  | 공동수급 방식 (공고) | `notice.jointVentureMethod` (확보 시) |
   | 이행방식 / 검토 업체 | 단독이행 또는 공동수급(JV) 구성원 전체(지분율) — 시공능력 검토 시 |
   | 적용 공종 (근거) | 표준 공종명 + 판별 단계(`상세공고 확정` / `공고문 확정` / `공고명 추정`) — 시공능력 검토 시 |
   | 조회 시각 | `fetchedAt`을 한국시간(KST)으로 |
 
   표 아래 안내:
   - 나라장터만: "추정금액 = 추정가격 + 부가가치세 + 관급자재(국가계약법 시행규칙 제2조), 건설산업기본법상 공사예정금액에 해당합니다."
-  - 첨부 목록 요약 (확보된 항목을 번호대로 명시) 및 사이트 주소(`sourceUrl`). 도로공사는 메뉴 경로 "(입찰 > 공사 > 입찰결과(공사) > 입찰실시결과)"를 붙인다.
+  - 첨부 목록 요약 (확보된 항목을 번호대로 명시, `notice.skippedAttachments`가 있으면 도면·내역서 등 제외 파일이 있음을 한 줄 안내) 및 사이트 주소(`sourceUrl`). 도로공사는 메뉴 경로 "(입찰 > 공사 > 입찰결과(공사) > 입찰실시결과)"를 붙인다.
 - **body**: 같은 내용을 마크다운 없이 평문으로.
 - **attachments**: 확보된 증빙을 아래 **4종 풀패키지 순서**로 한 통에 첨부한다 (`path`는 절대경로).
   `{"content": "sha256:{sha256}:{path}", "filename": "{name}", "mimeType": "{mimeType}"}`
-  1. **입찰공고 상세 화면 PDF** (확보 시 — 업종제한·참가자격 근거, `application/pdf`)
-  2. **입찰공고문 붙임파일** (확보 시 — 공고서·입찰안내서 우선, `.hwp`/`.hwpx`/`.pdf`; 설계도면·물량내역서 등 대용량 파일은 제외해 Gmail 25MB 첨부 한도를 넘기지 않는다)
-  3. **개찰결과 PDF** (나라장터: 개찰결과 PDF → 예비가격산정결과 PDF 순 / LH: 개찰결과내역서 1건 / 도로공사: 입찰결과 1건)
-  4. **시공능력평가액 확인화면** (수행 시 — 구성원 전체가 담긴 `시공능력확인_*.pdf` 및/또는 `시공능력확인_*.png`)
+  1. **입찰공고 상세 화면 PDF**: `result.notice.noticePdf` (존재 시 — 업종제한·참가자격 근거, `application/pdf`)
+  2. **입찰공고문 붙임파일**: `result.notice.attachments[]` (존재 시 — 공고문·입찰안내서 위주, 각 항목의 `mimeType` 사용)
+  3. **개찰결과 PDF**: `result.files[]` (나라장터: 개찰결과 PDF → 예비가격산정결과 PDF 순 / LH: 개찰결과내역서 1건 / 도로공사: 입찰결과 1건)
+  4. **시공능력평가액 확인화면**: `capability_capture.json`의 `files[]` (수행 시 — 구성원 전체가 담긴 `시공능력확인_*.pdf` 및/또는 `시공능력확인_*.png`)
 
 ## 5. 사용자에게 보고
 
-한두 줄로: 공고명, **비교 기준 금액(`basis`)**, 받는 사람, 첨부 파일 이름. 발송했으면 Gmail 링크(`viewUrl`)를 붙인다.
+한두 줄로: 공고명, **비교 기준 금액(`basis`)**, 자동 판별 공종(및 판별 단계), 받는 사람, 첨부 파일 이름. 발송했으면 Gmail 링크(`viewUrl`)를 붙인다.
 실패했으면 `error` 내용을 그대로 전하고, 메일은 보내지 않았다고 분명히 말한다.
 
 ## 환경 요건 (막히면 확인)

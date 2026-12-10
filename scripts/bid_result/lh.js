@@ -1,10 +1,15 @@
 // LH e-Bid(ebid.lh.or.kr) 개찰결과 수집
 // 사람이 하는 순서 그대로: 개찰결과조회 → 공고번호 검색 → 해당 행 클릭 → [출력] → OZ 뷰어 [인쇄] → [확인] → PDF 다운로드
+const fs = require('fs');
 const path = require('path');
-const { log, newContext, toWon, readFieldsInPage, verifyPdfText, fileInfo, withRetry, fatal, todaySlash } = require('./common');
+const {
+  log, newContext, toWon, readFieldsInPage, verifyPdfText, fileInfo, withRetry, fatal, todaySlash,
+  sanitizeFilename, attachmentInfo, selectNoticeAttachments,
+} = require('./common');
 
 const BASE = 'https://ebid.lh.or.kr';
 const LIST_URL = `${BASE}/ebid.et.tp.cmd.TenderOpenListCmd.dev`;
+const NOTICE_LIST_URL = `${BASE}/ebid.et.tp.cmd.BidMasterListCmd.dev`;
 const DETAIL_KEYS = ['공고번호', '입찰건명', '설계가격', '예정가격', '개찰일시', '기초금액', '가격점수제외금액(A)', '낙찰제외기준금액'];
 
 async function gotoWithRetry(page, url) {
@@ -37,7 +42,115 @@ async function searchList(page, bidNum, bidName) {
   }));
 }
 
-async function fetchLH({ bidNum, degree, bidName, outDir, browser }) {
+// LH 전자입찰공고조회 → 입찰공고 상세 PDF + 요구면허 텍스트 + 공고문/입찰안내서 붙임파일 수집
+async function collectLhNotice(ctx, { bidNum, degree, outDir }) {
+  const np = await ctx.newPage();
+  np.on('dialog', d => d.dismiss().catch(() => {}));
+  try {
+    log(`LH 입찰공고 상세 조회: ${bidNum}-${degree}`);
+    await gotoWithRetry(np, NOTICE_LIST_URL);
+    await np.waitForSelector('form[name="sform"] input[name="s_bidNum"]', { timeout: 30000 });
+    await np.evaluate(({ bidNum, from, to }) => {
+      const f = document.sform;
+      f.s_bidNum.value = bidNum;
+      if (f.s_cstrtnJobGbCd) f.s_cstrtnJobGbCd.value = '';
+      if (f.s_tndrdocAcptOpenDtm) f.s_tndrdocAcptOpenDtm.value = from;
+      if (f.s_tndrdocAcptEndDtm) f.s_tndrdocAcptEndDtm.value = to;
+    }, { bidNum, from: todaySlash(-730), to: todaySlash(180) });
+    await Promise.all([
+      np.waitForNavigation({ timeout: 60000, waitUntil: 'load' }),
+      np.click('form[name="sform"] input.Limage'),
+    ]);
+
+    const rows = await np.evaluate(() =>
+      Array.from(document.querySelectorAll('tr[onclick^="fn_dds_open"]')).map((tr, idx) => {
+        const args = (tr.getAttribute('onclick').match(/fn_dds_open\(([^)]*)\)/) || [])[1] || '';
+        const a = args.split(',').map(s => s.trim().replace(/^'|'$/g, ''));
+        return { idx, bidNum: a[0], degree: a[1] };
+      })
+    );
+    const hit = rows.find(r => r.bidNum === bidNum && r.degree === degree) || rows.find(r => r.bidNum === bidNum);
+    if (!hit) return { ok: false, error: `LH 입찰공고 목록에서 ${bidNum}을(를) 찾지 못했습니다` };
+
+    await Promise.all([
+      np.waitForNavigation({ timeout: 60000, waitUntil: 'load' }),
+      np.locator('tr[onclick^="fn_dds_open"]').nth(hit.idx).click(),
+    ]);
+
+    const detail = await np.evaluate(() => {
+      const licTexts = Array.from(document.querySelectorAll('table'))
+        .map(t => (t.innerText || '').replace(/\s+/g, ' ').trim())
+        .filter(t => /요구면허/.test(t) && t.length < 1500);
+      let jvMethod = null;
+      for (const th of document.querySelectorAll('th')) {
+        const k = (th.innerText || '').replace(/\s+/g, '');
+        if (/공동수급협정서/.test(k) && /방식/.test(k) && th.nextElementSibling) {
+          jvMethod = th.nextElementSibling.innerText.replace(/\s+/g, ' ').trim();
+          break;
+        }
+      }
+      const files = Array.from(document.querySelectorAll('a[href^="javascript:fn_dds_open("]')).map((a, idx) => ({
+        idx,
+        name: (a.innerText || '').replace(/\s+/g, ' ').trim(),
+      }));
+      return {
+        licenseText: licTexts.sort((a, b) => a.length - b.length)[0] || null,
+        jointVentureMethod: jvMethod || null,
+        files,
+      };
+    });
+
+    // ① 입찰공고 상세 화면 PDF
+    const noticePdfPath = path.join(outDir, `LH_${bidNum}-${degree}_입찰공고상세.pdf`);
+    await np.pdf({ path: noticePdfPath, format: 'A4', printBackground: true });
+    const noticePdf = fileInfo(noticePdfPath, '입찰공고상세');
+    noticePdf.mimeType = 'application/pdf';
+    log(`입찰공고 상세 PDF 저장: ${noticePdfPath} (${noticePdf.bytes} bytes)`);
+
+    // ② 공고문 / 입찰안내서 위주 붙임파일 다운로드
+    const { selected, skipped } = selectNoticeAttachments(detail.files);
+    const attachments = [];
+    let totalBytes = 0;
+    const MAX_TOTAL = 15 * 1024 * 1024;
+    for (const f of selected) {
+      try {
+        const [dl] = await Promise.all([
+          np.waitForEvent('download', { timeout: 60000 }),
+          np.locator('a[href^="javascript:fn_dds_open("]').nth(f.idx).click(),
+        ]);
+        const origName = sanitizeFilename(f.name || dl.suggestedFilename(), `notice_${f.idx}.bin`);
+        const savePath = path.join(outDir, `LH_${bidNum}-${degree}_붙임_${origName}`);
+        await dl.saveAs(savePath);
+        const st = fs.statSync(savePath);
+        if (st.size > 10 * 1024 * 1024 || totalBytes + st.size > MAX_TOTAL) {
+          fs.unlinkSync(savePath);
+          skipped.push({ name: f.name, reason: `다운로드 용량 초과 (${(st.size / 1024 / 1024).toFixed(1)}MB)` });
+          continue;
+        }
+        totalBytes += st.size;
+        const ainfo = attachmentInfo(savePath, '입찰공고문');
+        attachments.push(ainfo);
+        log(`입찰공고 붙임파일 저장: ${savePath} (${ainfo.bytes} bytes)`);
+      } catch (e) {
+        skipped.push({ name: f.name, reason: `다운로드 실패: ${String(e.message || e).split('\n')[0]}` });
+      }
+    }
+
+    return {
+      ok: true,
+      sourceUrl: np.url(),
+      licenseText: detail.licenseText,
+      jointVentureMethod: detail.jointVentureMethod,
+      noticePdf,
+      attachments,
+      skippedAttachments: skipped,
+    };
+  } finally {
+    await np.close().catch(() => {});
+  }
+}
+
+async function fetchLH({ bidNum, degree, bidName, withNotice = true, outDir, browser }) {
   if (!bidNum && !bidName) throw fatal('공고번호나 공고명 중 하나는 있어야 합니다', 'BAD_INPUT');
   if (bidNum && !/^\d{7}$/.test(bidNum)) throw fatal(`LH 공고번호는 숫자 7자리입니다: ${bidNum}`, 'BAD_INPUT');
   const givenNo = bidNum; // 공고명 검색이면 null — 시도마다 이 값에서 다시 시작
@@ -119,8 +232,15 @@ async function fetchLH({ bidNum, degree, bidName, outDir, browser }) {
       const pdfPath = path.join(outDir, `LH_${bidNum}-${row.degree}_개찰결과내역서.pdf`);
       await download.saveAs(pdfPath);
       const info = fileInfo(pdfPath, '개찰결과내역서');
+      info.mimeType = 'application/pdf';
       info.textCheck = verifyPdfText(pdfPath, [bidNum, plannedPrice.toLocaleString('en-US')]);
       log(`PDF 저장: ${pdfPath} (${info.bytes} bytes)`);
+
+      let notice = null;
+      if (withNotice) {
+        notice = await collectLhNotice(ctx, { bidNum, degree: row.degree, outDir })
+          .catch(e => ({ ok: false, error: String(e.message || e).split('\n')[0] }));
+      }
 
       return {
         site: 'LH',
@@ -140,6 +260,7 @@ async function fetchLH({ bidNum, degree, bidName, outDir, browser }) {
         raw: { ...f, otherRows: rows.filter(r => r !== row).map(r => r.cells.join(' | ')), nameCandidates },
         sourceUrl: LIST_URL,
         files: [info],
+        notice,
       };
     } catch (e) {
       if (page && !e.fatal) await page.screenshot({ path: path.join(outDir, `debug_lh_try${attempt}.png`), fullPage: true }).catch(() => {});

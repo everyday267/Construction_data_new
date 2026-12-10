@@ -4,12 +4,17 @@
 //   → 복수예비가격 및 예정가격 [보기] → 예비가격산정결과 팝업 [인쇄하기] → PDF ② (예정가격 증빙)
 // 나라장터 [인쇄하기]는 브라우저 인쇄창(window.print)을 여는 방식이라, 크롬 "PDF로 저장"과 같은
 // 결과를 헤드리스 크롬의 page.pdf()로 만든다.
+const fs = require('fs');
 const path = require('path');
-const { log, newContext, toWon, readFieldsInPage, verifyPdfText, fileInfo, withRetry, fatal } = require('./common');
+const {
+  log, newContext, toWon, readFieldsInPage, verifyPdfText, fileInfo, withRetry, fatal, todaySlash,
+  sanitizeFilename, attachmentInfo, selectNoticeAttachments,
+} = require('./common');
 
 const HOME = 'https://www.g2b.go.kr/';
 const SEL = {
   gnbBid: '#mf_wfm_gnb_wfm_gnbMenu_genDepth1_1_btn_menuLvl1',              // 상단 메뉴 [입찰]
+  menuNoticeList: '#mf_wfm_gnb_wfm_gnbMenu_genDepth1_1_genDepth2_0_genDepth3_0_btn_menuLvl3_span', // 입찰공고목록
   menuOpeningResult: '#mf_wfm_gnb_wfm_gnbMenu_genDepth1_1_genDepth2_4_genDepth3_0_btn_menuLvl3_span', // 개찰결과분류조회
   bidNoInput: '#mf_wfm_container_ibxBidPbancNo',
   bidNameInput: '#mf_wfm_container input[title="공고명"]',
@@ -18,9 +23,13 @@ const SEL = {
   rsveViewBtn: '#mf_wfm_container_godsBtnRsvePrce',                        // 복수예비가격 및 예정가격 [보기]
   rsvePopup: '#mf_wfm_container_RsvePrceCmpuRsltPL',                       // 예비가격산정결과 팝업
   rsvePrintBtn: '#mf_wfm_container_RsvePrceCmpuRsltPL_wframe_popupCntsHeader_btnPrint',
+  noticeBidNoInput: '#mf_wfm_container_tacBidPbancLst_contents_tab2_body_ibxBidPbancNo',
+  noticeExcludeClosedChk: '#mf_wfm_container_tacBidPbancLst_contents_tab2_body_chkSlprRcptDdlnYn_input_0',
+  noticeSearchBtn: '#mf_wfm_container_tacBidPbancLst_contents_tab2_body_btnS0004',
 };
 const MAIN_KEYS = ['입찰공고번호', '참조번호', '실제개찰일시', '입찰공고명', '공고기관', '수요기관', '공사예정금액(추정금액)'];
 const RSVE_KEYS = ['입찰공고번호', '입찰분류', '재입찰번호', '입찰공고명', '참조번호', '계약법구분', '실제개찰일시', '예정가격', '기초금액'];
+const NOTICE_KEYS = ['업종제한', '업종제한사항', '주공종', '허용업종', '투찰가능업종', '공동수급협정서제출및구성방식', '공동수급협정서접수여부', '공동계약여부'];
 
 // 좌표 클릭 대신 요소에 click 이벤트 (나라장터는 레이아웃이 늦게 잡혀 다른 요소가 버튼을 가리는 일이 잦음)
 async function jsClick(page, selector, timeout = 60000) {
@@ -89,7 +98,261 @@ async function clickPeriod(page, months) {
 // 공고명 비교용: 공백 제거
 const normName = s => (s || '').replace(/\s+/g, '');
 
-async function fetchG2B({ bidNo, bidOrd, bidName, months = 6, outDir, browser }) {
+// 나라장터 입찰공고목록 → 공고상세 화면 PDF + 업종제한 텍스트 + 공고문/입찰안내서 붙임파일 수집
+async function collectG2bNotice(page, { bidNo, bidOrd, outDir }) {
+  const ordTag = bidOrd || '000';
+  log(`나라장터 입찰공고 상세 조회: ${bidNo}-${ordTag}`);
+  await closePopups(page);
+
+  // 이미 열린 세션에서 입찰 > 입찰공고목록 이동 (SSO 재로딩 생략)
+  await jsClick(page, SEL.gnbBid);
+  await page.waitForTimeout(1500);
+  await jsClick(page, SEL.menuNoticeList);
+  await page.waitForSelector(SEL.noticeBidNoInput, { state: 'visible', timeout: 60000 });
+  await closePopups(page);
+  await page.waitForTimeout(1200);
+
+  // 공고일 기간은 넉넉하게 '최근6개월' 선택 (개찰일보다 공고일이 앞설 수 있음)
+  await page.evaluate(() => {
+    const labels = Array.from(document.querySelectorAll('label.w2radio_label')).filter(e => e.offsetParent !== null);
+    const l = labels.find(e => (e.innerText || '').trim() === '최근6개월')
+      || labels.find(e => (e.innerText || '').trim() === '6개월');
+    if (l) l.click();
+  });
+  await page.waitForTimeout(600);
+
+  // '입찰마감제외' 체크박스가 기본 체크되어 있으므로 해제해야 이미 개찰된 공고가 검색됨
+  const chk = await page.$(SEL.noticeExcludeClosedChk);
+  if (chk) {
+    const checked = await chk.isChecked().catch(() => false);
+    if (checked) {
+      await chk.click({ force: true }).catch(() => page.$eval(SEL.noticeExcludeClosedChk, el => el.click()));
+      await page.waitForTimeout(400);
+    }
+  }
+
+  await page.fill(SEL.noticeBidNoInput, bidNo);
+  await page.$eval(SEL.noticeBidNoInput, el => {
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+    el.blur();
+  });
+  await jsClick(page, SEL.noticeSearchBtn);
+
+  const waitNoticeRow = async () => {
+    const t0 = Date.now();
+    while (Date.now() - t0 < 45000) {
+      await page.waitForTimeout(1500);
+      const st = await page.evaluate(no => {
+        const busy = Array.from(document.querySelectorAll('[id^="___processbar"]')).some(e => e.offsetParent !== null);
+        if (busy) return 'busy';
+        const rows = Array.from(document.querySelectorAll('#mf_wfm_container tbody tr')).filter(r => r.offsetParent !== null);
+        if (rows.some(r => (r.innerText || '').includes(no))) return 'found';
+        const c = document.getElementById('mf_wfm_container');
+        if (c && /데이터가 없/.test(c.innerText)) return 'empty';
+        return 'wait';
+      }, bidNo).catch(() => 'wait');
+      if (st === 'found') return 'found';
+      if (st === 'empty' && Date.now() - t0 > 8000) return 'empty';
+    }
+    return 'timeout';
+  };
+
+  let st = await waitNoticeRow();
+  if (st === 'empty') {
+    // 6개월 이전 공고일 가능성: 시작일 입력칸을 1년 전으로 확장 후 1회 재검색
+    const widened = await page.evaluate(fromYmd => {
+      const inp = Array.from(document.querySelectorAll('#mf_wfm_container input')).find(
+        i => i.offsetParent !== null && /StrDay|StrDt|FromDt/i.test(i.id || '') && /^\d{4}[/-]\d{2}[/-]\d{2}$/.test((i.value || '').trim())
+      );
+      if (!inp) return false;
+      inp.value = inp.value.includes('-') ? fromYmd.replace(/\//g, '-') : fromYmd;
+      inp.dispatchEvent(new Event('change', { bubbles: true }));
+      inp.blur();
+      return true;
+    }, todaySlash(-365));
+    if (widened) {
+      log('공고일자 시작일을 최근 1년으로 확장해 재검색');
+      await jsClick(page, SEL.noticeSearchBtn);
+      st = await waitNoticeRow();
+    }
+  }
+  if (st !== 'found') {
+    return { ok: false, error: `나라장터 입찰공고목록에서 ${bidNo}을(를) 찾지 못했습니다 (${st})` };
+  }
+  await page.waitForTimeout(800);
+
+  // 대상 행의 공고명 링크 클릭 → 입찰공고 상세 화면
+  const clickedTitle = await page.evaluate(({ bidNo, fullNo }) => {
+    const rows = Array.from(document.querySelectorAll('#mf_wfm_container tbody tr'))
+      .filter(r => r.offsetParent !== null && (r.innerText || '').includes(bidNo));
+    const tr = rows.find(r => fullNo && (r.innerText || '').includes(fullNo)) || rows[0];
+    if (!tr) return false;
+    const links = Array.from(tr.querySelectorAll('a')).filter(a => a.offsetParent !== null && (a.innerText || '').trim().length > 0);
+    // 공고번호 링크보다 공고명(텍스트가 가장 긴 <a>)을 우선 클릭
+    const targetLink = links.sort((a, b) => (b.innerText || '').trim().length - (a.innerText || '').trim().length)[0];
+    if (!targetLink) return false;
+    targetLink.click();
+    return true;
+  }, { bidNo, fullNo: bidOrd ? `${bidNo}-${bidOrd}` : null });
+  if (!clickedTitle) {
+    return { ok: false, error: `나라장터 입찰공고목록에서 ${bidNo} 상세 링크를 찾지 못했습니다` };
+  }
+
+  // 상세 화면 로딩 대기
+  const t1 = Date.now();
+  let detailReady = false;
+  while (Date.now() - t1 < 45000) {
+    await page.waitForTimeout(1500);
+    detailReady = await page.evaluate(no => {
+      const busy = Array.from(document.querySelectorAll('[id^="___processbar"]')).some(e => e.offsetParent !== null);
+      if (busy) return false;
+      const root = document.getElementById('mf_wfm_container');
+      if (!root) return false;
+      const txt = root.innerText || '';
+      if (!txt.includes(no)) return false;
+      const hasTh = Array.from(root.querySelectorAll('th')).some(
+        th => th.offsetParent !== null && /업종제한|입찰공고명|공사현장|공고서/.test((th.innerText || '').replace(/\s+/g, ''))
+      );
+      const hasFileTable = Array.from(root.querySelectorAll('table')).some(
+        t => t.offsetParent !== null && /파일명/.test(t.innerText || '') && /파일크기/.test(t.innerText || '')
+      );
+      return hasTh || hasFileTable;
+    }, bidNo).catch(() => false);
+    if (detailReady) break;
+  }
+  await page.waitForTimeout(2000);
+  await closePopups(page);
+  if (!detailReady) {
+    return { ok: false, error: `나라장터 입찰공고 상세 화면(${bidNo})이 열리지 않았습니다` };
+  }
+
+  // 업종제한·주공종·공동수급방식 추출
+  const noticeFields = await page.evaluate(readFieldsInPage, { selector: '#mf_wfm_container', keys: NOTICE_KEYS });
+  const extraLicenseText = await page.evaluate(() => {
+    const tables = Array.from(document.querySelectorAll('#mf_wfm_container table'))
+      .filter(t => t.offsetParent !== null)
+      .map(t => (t.innerText || '').replace(/\s+/g, ' ').trim())
+      .filter(txt => /(?:업종제한|투찰가능업종|허용업종)/.test(txt) && /공사업|업종/.test(txt) && txt.length < 2000);
+    return tables.sort((a, b) => a.length - b.length)[0] || null;
+  });
+
+  const licenseParts = [];
+  for (const k of ['업종제한사항', '주공종', '허용업종', '투찰가능업종', '업종제한']) {
+    if (noticeFields[k]) licenseParts.push(`${k}: ${noticeFields[k]}`);
+  }
+  if (extraLicenseText && !licenseParts.some(p => p.includes(extraLicenseText.slice(0, 30)))) {
+    licenseParts.push(extraLicenseText);
+  }
+  const licenseText = licenseParts.length ? licenseParts.join(' / ') : null;
+  const jointVentureMethod = noticeFields['공동수급협정서제출및구성방식']
+    || noticeFields['공동수급협정서접수여부']
+    || noticeFields['공동계약여부']
+    || null;
+
+  // ① 입찰공고 상세 화면 PDF
+  const noticePdfPath = path.join(outDir, `나라장터_${bidNo}-${ordTag}_입찰공고상세.pdf`);
+  await page.pdf({ path: noticePdfPath, format: 'A4', printBackground: true });
+  const noticePdf = fileInfo(noticePdfPath, '입찰공고상세');
+  log(`입찰공고 상세 PDF 저장: ${noticePdfPath} (${noticePdf.bytes} bytes)`);
+
+  // ② 공고 첨부파일 목록 수집 → 공고문 / 입찰안내서 위주 선별 다운로드
+  const fileRows = await page.evaluate(() => {
+    const out = [];
+    const tables = Array.from(document.querySelectorAll('#mf_wfm_container table'))
+      .filter(t => t.offsetParent !== null && /파일명/.test(t.innerText || '') && /파일크기/.test(t.innerText || ''));
+    const allDownBtns = Array.from(document.querySelectorAll('#mf_wfm_container button[id$="_btnFileDown"], #mf_wfm_container input[type="button"][id$="_btnFileDown"]'))
+      .filter(b => b.offsetParent !== null && b.id);
+
+    for (const tbl of tables) {
+      // 이 테이블과 가장 가까운 다운로드 버튼 찾기
+      let downBtnId = null;
+      let cur = tbl.parentElement;
+      while (cur && cur.id !== 'mf_wfm_container') {
+        const b = Array.from(cur.querySelectorAll('button[id$="_btnFileDown"], input[type="button"][id$="_btnFileDown"]'))
+          .find(el => el.offsetParent !== null && el.id);
+        if (b) { downBtnId = b.id; break; }
+        cur = cur.parentElement;
+      }
+      if (!downBtnId && allDownBtns.length) downBtnId = allDownBtns[0].id;
+
+      const trs = Array.from(tbl.querySelectorAll('tbody tr')).filter(tr => tr.offsetParent !== null);
+      for (const tr of trs) {
+        const cb = tr.querySelector('input[type="checkbox"][id*="___checkbox_CHK_"]');
+        if (!cb || !cb.id) continue;
+        const sel = tr.querySelector('select');
+        const docType = sel && sel.selectedIndex >= 0 ? (sel.options[sel.selectedIndex].text || '').trim() : '';
+        const tds = Array.from(tr.querySelectorAll('td')).filter(td => !td.querySelector('select'));
+        const texts = tds.map(td => (td.innerText || '').replace(/\s+/g, ' ').trim()).filter(Boolean);
+        const name = texts.find(t => /\.[a-z0-9]{2,5}$/i.test(t) && t.length > 3) || '';
+        const size = texts.find(t => /^[\d,.]+\s*(B|KB|MB|GB)$/i.test(t)) || '';
+        if (name) out.push({ cbId: cb.id, downBtnId, docType, name, size });
+      }
+    }
+    return out;
+  });
+
+  const { selected, skipped } = selectNoticeAttachments(fileRows);
+  const attachments = [];
+  let totalBytes = 0;
+  const MAX_TOTAL = 15 * 1024 * 1024;
+
+  const uncheckAllFileBoxes = async () => {
+    await page.evaluate(() => {
+      document.querySelectorAll('input[type="checkbox"][id*="___checkbox_CHK_"]').forEach(cb => {
+        if (cb.offsetParent !== null && cb.checked) cb.click();
+      });
+    });
+  };
+
+  for (const f of selected) {
+    try {
+      if (!f.downBtnId) throw new Error('첨부파일 다운로드 버튼(_btnFileDown)을 찾지 못했습니다');
+      await uncheckAllFileBoxes();
+      await page.evaluate(id => {
+        const cb = document.getElementById(id);
+        if (cb && !cb.checked) cb.click();
+      }, f.cbId);
+      await page.waitForTimeout(400);
+
+      const [dl] = await Promise.all([
+        page.waitForEvent('download', { timeout: 60000 }),
+        page.evaluate(btnId => {
+          const btn = document.getElementById(btnId);
+          if (btn) btn.click();
+        }, f.downBtnId),
+      ]);
+      const origName = sanitizeFilename(f.name || dl.suggestedFilename(), `notice_${attachments.length}.bin`);
+      const savePath = path.join(outDir, `나라장터_${bidNo}-${ordTag}_붙임_${origName}`);
+      await dl.saveAs(savePath);
+      const stFile = fs.statSync(savePath);
+      if (stFile.size > 10 * 1024 * 1024 || totalBytes + stFile.size > MAX_TOTAL) {
+        fs.unlinkSync(savePath);
+        skipped.push({ name: f.name, reason: `다운로드 용량 초과 (${(stFile.size / 1024 / 1024).toFixed(1)}MB)` });
+      } else {
+        totalBytes += stFile.size;
+        const ainfo = attachmentInfo(savePath, '입찰공고문');
+        attachments.push(ainfo);
+        log(`입찰공고 붙임파일 저장: ${savePath} (${ainfo.bytes} bytes)`);
+      }
+      await uncheckAllFileBoxes();
+      await page.waitForTimeout(400);
+    } catch (e) {
+      skipped.push({ name: f.name, reason: `다운로드 실패: ${String(e.message || e).split('\n')[0]}` });
+    }
+  }
+
+  return {
+    ok: true,
+    sourceUrl: page.url(),
+    licenseText,
+    jointVentureMethod,
+    noticePdf,
+    attachments,
+    skippedAttachments: skipped,
+  };
+}
+
+async function fetchG2B({ bidNo, bidOrd, bidName, months = 6, withNotice = true, outDir, browser }) {
   if (!bidNo && !bidName) throw fatal('공고번호나 공고명 중 하나는 있어야 합니다', 'BAD_INPUT');
   if (bidNo && !/^R\d{2}[A-Z]{2}\d{8}$/.test(bidNo)) throw fatal(`나라장터 입찰공고번호 형식이 아닙니다 (예: R26BK01883284): ${bidNo}`, 'BAD_INPUT');
   const query = bidNo || bidName;
@@ -244,6 +507,7 @@ async function fetchG2B({ bidNo, bidOrd, bidName, months = 6, outDir, browser })
       await printWin.waitForTimeout(3000);
       const rsvePdf = path.join(outDir, `나라장터_${bidNo}-${ord}_예비가격산정결과(예정가격).pdf`);
       await printWin.pdf({ path: rsvePdf, format: 'A4', landscape: true, printBackground: true });
+      await printWin.close().catch(() => {});
 
       // 추정금액(공사예정금액) = 시공능력평가액 비교 기준 → 그 근거인 개찰결과 PDF를 첫 번째로
       const estimatedPrice = toWon(main['공사예정금액(추정금액)']);
@@ -254,6 +518,14 @@ async function fetchG2B({ bidNo, bidOrd, bidName, months = 6, outDir, browser })
       files[0].textCheck = verifyPdfText(resultPdf, [bidNo, estimatedPrice.toLocaleString('en-US')]);
       files[1].textCheck = verifyPdfText(rsvePdf, [bidNo, plannedPrice.toLocaleString('en-US')]);
       log(`PDF 저장: ${files.map(f => f.path).join(', ')}`);
+
+      // 입찰공고 상세 화면 PDF + 공고문/입찰안내서 붙임파일 수집 (실패해도 개찰결과 수집 성공 유지)
+      let notice = null;
+      if (withNotice) {
+        notice = await collectG2bNotice(page, { bidNo, bidOrd: ord, outDir })
+          .catch(e => ({ ok: false, error: String(e.message || e).split('\n')[0] }));
+      }
+
       return {
         site: 'G2B',
         siteName: '나라장터',
@@ -274,6 +546,7 @@ async function fetchG2B({ bidNo, bidOrd, bidName, months = 6, outDir, browser })
         raw: { main, rsve, otherRows: rows.filter(r => r !== target).map(r => r.text), nameCandidates },
         sourceUrl: HOME,
         files,
+        notice,
       };
     } catch (e) {
       // 원인 파악용: 실패 순간의 화면을 남긴다

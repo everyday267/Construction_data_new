@@ -1,3 +1,4 @@
 # 파이프라인 중간 산출물 (normalize.py / crawl_keca.py 출력)
 data/
 __pycache__/
+node_modules/

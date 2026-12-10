@@ -4,8 +4,12 @@
 // 이 사이트의 [인쇄]는 jQuery printThis(결과표를 숨은 iframe에 복사해 브라우저 인쇄)라서,
 // 그 iframe 내용을 붙잡아 헤드리스 크롬으로 PDF를 만든다(사람이 크롬 "PDF로 저장"을 고른 것과 같은 내용).
 // 화면 메모: 목록 그리드는 캔버스(sc-grid)라 글자가 DOM에 없다 → 그리드가 이미 받은 데이터(getItems)로 행을 읽는다.
+const fs = require('fs');
 const path = require('path');
-const { log, newContext, toWon, verifyPdfText, fileInfo, withRetry, fatal } = require('./common');
+const {
+  log, newContext, toWon, verifyPdfText, fileInfo, withRetry, fatal,
+  sanitizeFilename, attachmentInfo, selectNoticeAttachments,
+} = require('./common');
 
 const HOME = 'https://ebid.ex.co.kr/';
 const normName = s => (s || '').replace(/\s+/g, '');
@@ -144,7 +148,83 @@ async function openFirstRow(page, no) {
   throw new Error(`입찰결과 상세(공고번호 ${no})가 열리지 않았습니다`);
 }
 
-async function fetchEX({ bidNo, bidName, months = 12, outDir, browser }) {
+// 도로공사 상세 화면의 #gridFile에서 공고문/입찰안내서 붙임파일을 Raonk 팝업으로 다운로드
+async function downloadExAttachments(page, { bidNo, outDir }) {
+  const fileItems = await page.evaluate(() => {
+    const g = Array.from(document.querySelectorAll('sc-grid')).find(x => x.id === 'gridFile' && x.offsetParent !== null);
+    const dp = g && g.getDataProvider && g.getDataProvider();
+    if (!dp || !dp.getItems) return [];
+    return dp.getItems().map((it, idx) => ({
+      idx,
+      name: (it.orgn_file_nm || it.rem || '').trim(),
+      docType: (it.rem || '').trim(),
+      sizeBytes: Number(it.att_file_siz) || null,
+    }));
+  });
+  const { selected, skipped } = selectNoticeAttachments(fileItems);
+  const attachments = [];
+  let totalBytes = 0;
+  const MAX_TOTAL = 15 * 1024 * 1024;
+
+  for (const f of selected) {
+    try {
+      const beforeNames = new Set(page.frames().map(fr => fr.name()));
+      await page.evaluate(rowIdx => {
+        const g = Array.from(document.querySelectorAll('sc-grid')).find(x => x.id === 'gridFile' && x.offsetParent !== null);
+        const dp = g.getDataProvider();
+        const item = dp.getItems()[rowIdx];
+        g.dataHost.callAttachPopup(item, { dataField: 'file_att_cnt', rowIndex: rowIdx }, dp);
+      }, f.idx);
+
+      let rf = null;
+      const t0 = Date.now();
+      while (Date.now() - t0 < 20000) {
+        const cand = page.frames().filter(fr => /^raonkuploader_frame_/.test(fr.name()) && !beforeNames.has(fr.name()));
+        const fallback = (Date.now() - t0 > 4000) ? page.frames().filter(fr => /^raonkuploader_frame_/.test(fr.name())) : [];
+        rf = cand[cand.length - 1] || fallback[fallback.length - 1] || null;
+        if (rf) {
+          const hasBtn = await rf.$('#button_download_all').then(h => !!h).catch(() => false);
+          if (hasBtn) break;
+        }
+        await page.waitForTimeout(500);
+      }
+      if (!rf) throw new Error('첨부파일 팝업(Raonk)을 찾지 못했습니다');
+      await page.waitForTimeout(800);
+
+      const [dl] = await Promise.all([
+        page.waitForEvent('download', { timeout: 30000 }),
+        rf.click('#button_download_all'),
+      ]);
+      const origName = sanitizeFilename(f.name || dl.suggestedFilename(), `notice_${f.idx}.hwp`);
+      const savePath = path.join(outDir, `한국도로공사_${bidNo}_붙임_${origName}`);
+      await dl.saveAs(savePath);
+      const st = fs.statSync(savePath);
+      if (st.size > 10 * 1024 * 1024 || totalBytes + st.size > MAX_TOTAL) {
+        fs.unlinkSync(savePath);
+        skipped.push({ name: f.name, reason: `다운로드 용량 초과 (${(st.size / 1024 / 1024).toFixed(1)}MB)` });
+      } else {
+        totalBytes += st.size;
+        const ainfo = attachmentInfo(savePath, '입찰공고문');
+        attachments.push(ainfo);
+        log(`도로공사 붙임파일 저장: ${savePath} (${ainfo.bytes} bytes)`);
+      }
+      await page.evaluate(() => {
+        const dialogs = Array.from(document.querySelectorAll('sc-dialog')).filter(d => d.offsetParent !== null);
+        const top = dialogs[dialogs.length - 1];
+        if (!top) return;
+        const closeBtn = top.querySelector('.close, .title-close, [title="닫기"], [title="Close"], iron-icon[icon*="close"]');
+        if (closeBtn) closeBtn.click();
+      }).catch(() => {});
+      await page.keyboard.press('Escape').catch(() => {});
+      await page.waitForTimeout(600);
+    } catch (e) {
+      skipped.push({ name: f.name, reason: `다운로드 실패: ${String(e.message || e).split('\n')[0]}` });
+    }
+  }
+  return { attachments, skipped };
+}
+
+async function fetchEX({ bidNo, bidName, months = 12, withNotice = true, outDir, browser }) {
   if (!bidNo && !bidName) throw fatal('공고번호나 공고명 중 하나는 있어야 합니다', 'BAD_INPUT');
   if (bidNo && !/^\d{9}$/.test(bidNo)) throw fatal(`한국도로공사 공고번호는 숫자 9자리입니다 (예: 202607709): ${bidNo}`, 'BAD_INPUT');
   const query = bidNo || bidName;
@@ -203,6 +283,20 @@ async function fetchEX({ bidNo, bidName, months = 12, outDir, browser }) {
       log(`상세 확인: ${detail['공고명']} / 예정가격 ${detail['예정가격']}`);
       if (toWon(detail['예정가격']) === null) throw fatal(`예정가격이 없습니다(개찰 전·유찰 등). 상태: ${target.status}`, 'NOT_OPENED');
 
+      // ① 입찰공고·개요 상세 화면 PDF (모달 열기 전 깨끗한 상태에서 저장)
+      let noticePdf = null;
+      if (withNotice) {
+        try {
+          const npPath = path.join(outDir, `한국도로공사_${no}_입찰공고및상세.pdf`);
+          await page.pdf({ path: npPath, format: 'A4', landscape: true, printBackground: true });
+          noticePdf = fileInfo(npPath, '입찰공고상세');
+          noticePdf.mimeType = 'application/pdf';
+          log(`도로공사 상세 PDF 저장: ${npPath} (${noticePdf.bytes} bytes)`);
+        } catch (e) {
+          log(`도로공사 상세 PDF 저장 실패(계속 진행): ${String(e.message || e).split('\n')[0]}`);
+        }
+      }
+
       // [입찰실시결과] → "입찰결과" 창
       if (!(await clickText(page, '입찰실시결과'))) throw new Error('[입찰실시결과] 버튼을 찾지 못했습니다');
       await page.waitForFunction(() => { const p = document.getElementById('print_page'); return p && p.offsetParent !== null && /입찰건명/.test(p.innerText) && /\d{1,3}(,\d{3}){2,}/.test(p.innerText); }, null, { timeout: 60000 });
@@ -246,8 +340,39 @@ async function fetchEX({ bidNo, bidName, months = 12, outDir, browser }) {
       const pdfPath = path.join(outDir, `한국도로공사_${no}_입찰결과.pdf`);
       await pp.pdf({ path: pdfPath, format: 'A4', landscape: true, printBackground: true });
       const info = fileInfo(pdfPath, '입찰결과(예정가격)');
+      info.mimeType = 'application/pdf';
       info.textCheck = verifyPdfText(pdfPath, [pr.title, pr.openedAt, plannedPrice.toLocaleString('en-US')]);
       log(`PDF 저장: ${pdfPath} (${info.bytes} bytes)`);
+
+      // ② 입찰결과 창 닫고 #gridFile 공고문 붙임파일 다운로드
+      let notice = null;
+      if (withNotice) {
+        try {
+          await page.keyboard.press('Escape').catch(() => {});
+          await page.evaluate(() => {
+            const p = document.getElementById('print_page');
+            let el = p;
+            while (el && el !== document.body) {
+              const closeBtn = el.querySelector('.close, [title="닫기"], [title="Close"]');
+              if (closeBtn) { closeBtn.click(); break; }
+              el = el.parentElement;
+            }
+          }).catch(() => {});
+          await page.waitForTimeout(1000);
+          const { attachments, skipped } = await downloadExAttachments(page, { bidNo: no, outDir });
+          notice = {
+            ok: !!(noticePdf || attachments.length),
+            sourceUrl: HOME,
+            licenseText: null,
+            jointVentureMethod: null,
+            noticePdf,
+            attachments,
+            skippedAttachments: skipped,
+          };
+        } catch (e) {
+          notice = { ok: false, noticePdf, attachments: [], error: String(e.message || e).split('\n')[0] };
+        }
+      }
 
       return {
         site: 'EX',
@@ -272,6 +397,7 @@ async function fetchEX({ bidNo, bidName, months = 12, outDir, browser }) {
         raw: { detail, printTable: pr, nameCandidates },
         sourceUrl: HOME,
         files: [info],
+        notice,
       };
     } catch (e) {
       if (page && !e.fatal) await page.screenshot({ path: path.join(outDir, `debug_ex_try${attempt}.png`), fullPage: true }).catch(() => {});

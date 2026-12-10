@@ -125,7 +125,7 @@ class TestDetectTrade(unittest.TestCase):
 
     def test_no_false_overlap_and_law_name_and_exclude_filtering(self):
         # 1) 토목건축공사업은 건축공사업/토목공사업으로 중복 매칭되면 안 됨
-        res = detect_trade.detect_trades(notice_texts=["업종제한: 토목건축공사업(0001)"])
+        res = detect_trade.detect_trades(notice_texts=["업종제한: 토목건축공사업(0003)"])
         self.assertEqual(res["recommendedSubs"], ["토목건축공사업"])
         self.assertEqual(res["confidence"], "high")
 
@@ -140,6 +140,14 @@ class TestDetectTrade(unittest.TestCase):
         # 4) 구 전문건설 업종명(토공사업·포장공사업, 가스시설시공업) → 표준 중분류 매핑
         res4 = detect_trade.detect_trades(notice_texts=["입찰참가자격: 토공사업 또는 가스시설시공업(제1종) 등록업체"])
         self.assertEqual(res4["recommendedSubs"], ["지반조성·포장", "기계설비·가스공사업"])
+
+        # 5) 한컴 HWP 유니코드 가운뎃점(U+22C5 '⋅' 등) 정규화 및 나라장터 공식 업종코드(0001/0002/0003/4989)
+        res5 = detect_trade.detect_trades(notice_texts=["입찰참가자격: 기계설비\u22c5가스공사업 등록업체"])
+        self.assertEqual(res5["recommendedSubs"], ["기계설비·가스공사업"])
+        res6 = detect_trade.detect_trades(notice_texts=["업종코드: 0001, 업종코드: 0002, 업종코드: 0003"])
+        self.assertEqual(res6["recommendedSubs"], ["토목공사업", "건축공사업", "토목건축공사업"])
+        res7 = detect_trade.detect_trades(notice_texts=["업종코드: 4989"])
+        self.assertEqual(res7["recommendedSubs"], ["지반조성·포장"])
 
     def test_qualification_section_priority_ignores_irrelevant_mentions(self):
         long_doc = (
@@ -174,7 +182,7 @@ class TestDetectTrade(unittest.TestCase):
             self.assertEqual(r_docx["recommendedSubs"], ["철근·콘크리트"])
 
             hwp = td_path / "공고문.hwp"
-            _make_fake_hwp5(hwp, ["입찰공고 제2026-5호", "입찰참가자격: 기계설비·가스공사업 및 전기공사업을 모두 보유한 자"])
+            _make_fake_hwp5(hwp, ["입찰공고 제2026-5호", "입찰참가자격: 기계설비\u22c5가스공사업 및 전기공사업을 모두 보유한 자"])
             r_hwp = detect_trade.detect_trades(attachments=[hwp])
             self.assertEqual(r_hwp["recommendedSubs"], ["기계설비·가스공사업", "전기공사업"])
 
@@ -184,7 +192,7 @@ class TestDetectTrade(unittest.TestCase):
             att = Path(td) / "a.txt"
             att.write_text("전기공사업 등록업체", encoding="utf-8")
             res = detect_trade.detect_trades(
-                notice_texts=["업종제한: 토목공사업(0002)"],
+                notice_texts=["업종제한: 토목공사업(0001)"],
                 attachments=[att],
                 title="전기설비 공사",
             )
@@ -196,6 +204,43 @@ class TestDetectTrade(unittest.TestCase):
         self.assertEqual(res_title["recommendedSubs"], ["기계설비·가스공사업"])
         self.assertEqual(res_title["confidence"], "low")
         self.assertTrue(any("추정" in w for w in res_title["warnings"]))
+
+    def test_bid_json_notice_license_and_attachment_objects(self):
+        with tempfile.TemporaryDirectory() as td:
+            att = Path(td) / "notice.hwp"
+            _make_fake_hwp5(att, [
+                "입찰공고 제2026-7709호",
+                "1. 공사개요",
+                "본 공사는 고속국도 건설공사 제1공구 본선 및 부대시설 시공을 대상으로 하는 대형 토목공사입니다. " * 12,
+                "4. 입찰참가자격",
+                "4.1 건설산업기본법에 의한 토목공사업 또는 토목건축공사업을 등록한 업체이어야 합니다.",
+            ])
+
+            # 1) notice.licenseText가 있으면 1순위로 판별
+            bid_with_lic = {
+                "title": "테스트 공사",
+                "notice": {
+                    "ok": True,
+                    "licenseText": "요구면허: 기계설비·가스공사업",
+                    "attachments": [{"path": str(att), "name": att.name}],
+                },
+            }
+            r1 = detect_trade.detect_trades(bid_json=bid_with_lic)
+            self.assertEqual(r1["recommendedSubs"], ["기계설비·가스공사업"])
+            self.assertEqual(r1["trades"][0]["sourceType"], "notice_detail")
+
+            # 2) notice.licenseText가 없으면 notice.attachments[].path로 2순위 판별
+            bid_attach_only = {
+                "title": "테스트 고속국도 공사",
+                "notice": {
+                    "ok": True,
+                    "licenseText": None,
+                    "attachments": [{"path": str(att), "name": att.name}],
+                },
+            }
+            r2 = detect_trade.detect_trades(bid_json=bid_attach_only)
+            self.assertEqual(r2["recommendedSubs"], ["토목공사업", "토목건축공사업"])
+            self.assertEqual(r2["trades"][0]["sourceType"], "attachment_qualification")
 
     def test_check_capability_auto_sub_integration(self):
         sample_records = [
