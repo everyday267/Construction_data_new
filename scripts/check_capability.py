@@ -161,8 +161,22 @@ def render_markdown(report):
             f"- **비교 기준 ({meta['basisLabel']})**: {meta['basisWon']:,}원 "
             f"(**{round(meta['basisWon'] / 1_000_000):,} 백만원**)"
         )
-    if meta.get("subs"):
+    td = meta.get("tradeDetection")
+    if td and td.get("trades"):
+        src_summary = ", ".join(
+            f"{t['sub']} [{t['sourceLabel']}" + (f" · {t['file']}" if t.get("file") else "") + "]"
+            for t in td["trades"]
+        )
+        lines.append(f"- **자동 판별 공종**: {src_summary}")
+        for t in td["trades"]:
+            lines.append(f"  - 근거 (`{t['matchedKeyword']}`): {t['evidence']}")
+        for w in td.get("warnings") or []:
+            lines.append(f"  - ⚠ {w}")
+    elif meta.get("subs"):
         lines.append(f"- **공종 필터**: {', '.join(meta['subs'])}")
+    elif td and td.get("warnings"):
+        for w in td["warnings"]:
+            lines.append(f"- ⚠ {w}")
     lines.append("")
 
     for comp in report["companies"]:
@@ -207,6 +221,11 @@ def render_text(report):
         lines.append(f"공고: {meta['title']} ({meta.get('siteName', '')} {meta.get('bidNo', '')})".strip())
     if meta.get("basisWon") is not None:
         lines.append(f"비교 기준({meta['basisLabel']}): {meta['basisWon']:,}원 ({round(meta['basisWon'] / 1_000_000):,} 백만원)")
+    td = meta.get("tradeDetection")
+    if td and td.get("trades"):
+        lines.append("자동 판별 공종: " + ", ".join(f"{t['sub']}({t['sourceLabel']})" for t in td["trades"]))
+        for w in td.get("warnings") or []:
+            lines.append(f"  ! {w}")
     for comp in report["companies"]:
         share_tag = f" [지분 {comp['sharePct']:g}%]" if comp["sharePct"] is not None else ""
         lines.append(f"\n■ {comp['query']}{share_tag}")
@@ -226,6 +245,8 @@ def render_text(report):
 
 
 def main():
+    import detect_trade  # noqa: E402
+
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--bid-json", type=Path, help="fetch_bid_result.js 결과 JSON 경로")
     ap.add_argument("--amount", type=float, help="직접 지정 기준금액 (원 단위)")
@@ -233,13 +254,19 @@ def main():
     ap.add_argument("--basis-label", default=None, help="기준금액 라벨 (기본: 추정금액/예정가격/기준금액)")
     ap.add_argument("--company", action="append", default=[], help="검토 업체명 (지분율 선택: '업체명:60'). 여러 번 지정 가능")
     ap.add_argument("--sub", action="append", default=[], help="공종(대분류/중분류) 부분 일치 필터. 여러 번 지정 가능")
+    ap.add_argument("--auto-sub", action="store_true", help="상세공고·붙임파일·공고명에서 공종 자동 판별 (detect_trade.py)")
+    ap.add_argument("--notice-text", action="append", default=[], help="입찰공고 상세 화면 텍스트(업종제한 등) — 지정 시 자동 판별 활성")
+    ap.add_argument("--notice-file", type=Path, action="append", default=[], help="입찰공고 상세 텍스트/HTML 파일 — 지정 시 자동 판별 활성")
+    ap.add_argument("--attachment", type=Path, action="append", default=[], help="공고 붙임파일(PDF/HWPX/HWP/DOCX/TXT) — 지정 시 자동 판별 활성")
+    ap.add_argument("--title", default=None, help="공고명 직접 입력 (자동 공종 판별 3순위 추정용)")
     ap.add_argument("--exact", action="store_true", help="정규화 정확 일치 업체만 표시")
     ap.add_argument("--format", choices=["markdown", "text", "json"], default="markdown")
     ap.add_argument("--data", type=Path, default=None, help="normalized.json 경로 (미지정 시 기본 경로 또는 raw/*.csv)")
     args = ap.parse_args()
 
-    meta = {"siteName": None, "bidNo": None, "title": None, "basisLabel": "기준금액", "basisWon": None, "subs": args.sub}
+    meta = {"siteName": None, "bidNo": None, "title": args.title, "basisLabel": "기준금액", "basisWon": None, "subs": list(args.sub), "tradeDetection": None}
     companies_input = list(args.company)
+    bid = None
 
     if args.bid_json:
         if not args.bid_json.exists():
@@ -249,7 +276,7 @@ def main():
             raise SystemExit(f"오류: 실패한 개찰결과 JSON입니다 ({bid.get('error')})")
         meta["siteName"] = bid.get("siteName")
         meta["bidNo"] = f"{bid['bidNo']}-{bid['bidOrd']}" if bid.get("bidOrd") else bid.get("bidNo")
-        meta["title"] = bid.get("title")
+        meta["title"] = bid.get("title") or meta["title"]
         basis = bid.get("basis") or {}
         if basis.get("amount") is not None:
             meta["basisWon"] = round(basis["amount"])
@@ -268,12 +295,31 @@ def main():
     if not companies_input:
         raise SystemExit("오류: --company로 검토할 업체명을 1개 이상 지정하세요 (또는 winner가 포함된 --bid-json 사용)")
 
+    subs_to_use = list(args.sub)
+    should_auto = args.auto_sub or bool(args.notice_text or args.notice_file or args.attachment)
+    if not subs_to_use and should_auto:
+        notice_texts = list(args.notice_text)
+        for nf in args.notice_file:
+            txt, _ = detect_trade.extract_file_text(nf)
+            if txt:
+                notice_texts.append(txt)
+        td = detect_trade.detect_trades(
+            notice_texts=notice_texts,
+            attachments=args.attachment,
+            bid_json=bid,
+            title=meta["title"],
+        )
+        meta["tradeDetection"] = td
+        if td["recommendedSubs"]:
+            subs_to_use = td["recommendedSubs"]
+            meta["subs"] = list(subs_to_use)
+
     records = load_records(data_path=args.data)
     company_reports = []
     for spec in companies_input:
         cname, share_pct = parse_company_spec(spec)
         company_reports.append(
-            evaluate_company(records, cname, meta["basisWon"], share_pct=share_pct, subs=args.sub, exact_only=args.exact)
+            evaluate_company(records, cname, meta["basisWon"], share_pct=share_pct, subs=subs_to_use, exact_only=args.exact)
         )
 
     report = {"meta": meta, "companies": company_reports}

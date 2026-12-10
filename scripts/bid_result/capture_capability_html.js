@@ -10,34 +10,40 @@
 //   node scripts/bid_result/capture_capability_html.js --amount-m 150000 --company "현대건설" --format pdf
 //
 // 옵션:
-//   --bid-json <파일>    fetch_bid_result.js 결과 JSON (기준금액·공고명·도로공사 winner 자동 반영)
-//   --company <업체명>   검색할 업체명 (최대 10개 반복 지정 가능. '업체명:60' 지분 표기도 자동 정리)
-//   --sub <공종>         공종 필터 (최대 3개 반복 지정 가능. 부분 일치 자동 매칭, 예: 토목건축 → 토목건축공사업)
-//   --amount <원>        비교 기준금액 (원 단위)
-//   --amount-m <백만원>  비교 기준금액 (백만원 단위)
-//   --basis-label <이름> 기준금액 라벨 (기본: 추정금액/예정가격/기준금액)
-//   --format <형식>      both(기본) | pdf | png
-//   --html <파일>        조회기 HTML 경로 (미지정 시 루트의 최신 `(*) 건설업시공능력평가 조회_v5.html`)
-//   --out <폴더>         출력 폴더 (기본: --bid-json 폴더, 없으면 data/bid_result/capability_<시각>/)
-//   --exact-off          법인표기((주)/주식회사/공백) 무시 옵션 끄기
+//   --bid-json <파일>     fetch_bid_result.js 결과 JSON (기준금액·공고명·도로공사 winner 자동 반영)
+//   --company <업체명>    검색할 업체명 (최대 10개 반복 지정 가능. '업체명:60' 지분 표기도 자동 정리)
+//   --sub <공종>          공종 필터 (최대 3개 반복 지정 가능. 부분 일치 자동 매칭, 예: 토목건축 → 토목건축공사업)
+//   --auto-sub            상세공고·붙임파일·공고명에서 공종 자동 판별 (scripts/detect_trade.py 호출)
+//   --notice-text <문구>  입찰공고 상세 화면 텍스트(업종제한 등) — 지정 시 자동 판별 활성
+//   --notice-file <파일>  입찰공고 상세 텍스트/HTML 파일 — 지정 시 자동 판별 활성
+//   --attachment <파일>   공고 붙임파일(PDF/HWPX/HWP/DOCX/TXT) — 지정 시 자동 판별 활성
+//   --amount <원>         비교 기준금액 (원 단위)
+//   --amount-m <백만원>   비교 기준금액 (백만원 단위)
+//   --basis-label <이름>  기준금액 라벨 (기본: 추정금액/예정가격/기준금액)
+//   --format <형식>       both(기본) | pdf | png
+//   --html <파일>         조회기 HTML 경로 (미지정 시 루트의 최신 `(*) 건설업시공능력평가 조회_v5.html`)
+//   --out <폴더>          출력 폴더 (기본: --bid-json 폴더, 없으면 data/bid_result/capability_<시각>/)
+//   --exact-off           법인표기((주)/주식회사/공백) 무시 옵션 끄기
 //
 // 출력: stdout → 결과 JSON (files[]에 PDF/PNG 경로·sha256·mimeType 포함). 진행 로그는 stderr.
 const fs = require('fs');
 const path = require('path');
+const { execFileSync } = require('child_process');
 const { pathToFileURL } = require('url');
 const { log, newContext, sha256, fileInfo, verifyPdfText } = require('./common');
 
 const ROOT = path.resolve(__dirname, '..', '..');
 
 function parseArgs(argv) {
-  const opt = { company: [], sub: [] };
-  const multi = new Set(['company', 'sub']);
+  const opt = { company: [], sub: [], 'notice-text': [], 'notice-file': [], attachment: [] };
+  const multi = new Set(['company', 'sub', 'notice-text', 'notice-file', 'attachment']);
+  const flags = new Set(['exact-off', 'auto-sub']);
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (!a.startsWith('--')) continue;
     const k = a.slice(2);
-    if (k === 'exact-off') {
-      opt.exactOff = true;
+    if (flags.has(k)) {
+      opt[k] = true;
       continue;
     }
     const v = argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[++i] : '';
@@ -86,6 +92,17 @@ function matchSubOptions(availableSubs, requestedSubs) {
   return { matched: matched.slice(0, 3), unmatched };
 }
 
+function runAutoTradeDetect(opt, rootDir = ROOT) {
+  const args = [path.join(rootDir, 'scripts', 'detect_trade.py'), '--format', 'json'];
+  if (opt['bid-json']) args.push('--bid-json', path.resolve(opt['bid-json']));
+  for (const t of opt['notice-text'] || []) args.push('--notice-text', t);
+  for (const f of opt['notice-file'] || []) args.push('--notice-file', path.resolve(f));
+  for (const a of opt.attachment || []) args.push('--attachment', path.resolve(a));
+  if (opt.title) args.push('--title', opt.title);
+  const out = execFileSync('python3', args, { encoding: 'utf-8' });
+  return JSON.parse(out);
+}
+
 function resolveOptions(opt, rootDir = ROOT) {
   const format = (opt.format || 'both').toLowerCase();
   if (!['both', 'pdf', 'png'].includes(format)) {
@@ -98,7 +115,7 @@ function resolveOptions(opt, rootDir = ROOT) {
   }
 
   const companies = (opt.company || []).map(stripShareSuffix).filter(Boolean);
-  const subs = (opt.sub || []).map(s => s.trim()).filter(Boolean);
+  let subs = (opt.sub || []).map(s => s.trim()).filter(Boolean);
   let bid = null;
   let bidJsonDir = null;
   if (opt['bid-json']) {
@@ -108,6 +125,22 @@ function resolveOptions(opt, rootDir = ROOT) {
     if (!bid.ok) return { error: `실패한 개찰결과 JSON입니다: ${bid.error || 'unknown'}` };
     bidJsonDir = path.dirname(bp);
     if (!companies.length && bid.winner) companies.push(stripShareSuffix(bid.winner));
+  }
+
+  let tradeDetection = null;
+  const shouldAuto = !!opt['auto-sub']
+    || (opt['notice-text'] && opt['notice-text'].length > 0)
+    || (opt['notice-file'] && opt['notice-file'].length > 0)
+    || (opt.attachment && opt.attachment.length > 0);
+  if (!subs.length && shouldAuto) {
+    try {
+      tradeDetection = runAutoTradeDetect(opt, rootDir);
+      if (Array.isArray(tradeDetection.recommendedSubs) && tradeDetection.recommendedSubs.length) {
+        subs = tradeDetection.recommendedSubs.slice(0, 3);
+      }
+    } catch (e) {
+      return { error: `자동 공종 판별 실패: ${String(e.message || e).split('\n')[0]}` };
+    }
   }
 
   if (!companies.length && !subs.length) {
@@ -153,11 +186,12 @@ function resolveOptions(opt, rootDir = ROOT) {
     htmlFile,
     companies,
     subs,
+    tradeDetection,
     bid,
     basisWon,
     basisLabel,
     unit,
-    exactOff: !!opt.exactOff,
+    exactOff: !!opt['exact-off'],
     fileLabel,
     outDir,
   };
@@ -235,6 +269,13 @@ async function captureHtml(cfg) {
         `비교 기준 (${cfg.basisLabel}): ${cfg.basisWon.toLocaleString('ko-KR')}원 (${Math.round(cfg.basisWon / 1_000_000).toLocaleString('ko-KR')} 백만원)`
       );
     }
+    if (cfg.tradeDetection && cfg.tradeDetection.trades && cfg.tradeDetection.trades.length) {
+      const desc = cfg.tradeDetection.trades
+        .slice(0, 3)
+        .map(t => `${t.sub} [${t.sourceLabel}${t.file ? ' · ' + t.file : ''}]`)
+        .join(', ');
+      bannerLines.push(`적용 공종 (자동 판별): ${desc}`);
+    }
     if (bannerLines.length) {
       await page.evaluate(lines => window.setContextBanner && window.setContextBanner(lines), bannerLines);
     }
@@ -296,6 +337,7 @@ async function captureHtml(cfg) {
       companies: cfg.companies,
       selectedSubs,
       unmatchedSubs,
+      tradeDetection: cfg.tradeDetection,
       basis: cfg.basisWon !== null
         ? { label: cfg.basisLabel, amount: cfg.basisWon, amountMillion: Math.round(cfg.basisWon / 1_000_000) }
         : null,

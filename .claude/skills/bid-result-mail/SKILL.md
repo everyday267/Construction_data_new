@@ -52,20 +52,26 @@ node scripts/bid_result/fetch_bid_result.js ex  --name "고속국도 제30호 �
    - `textCheck.checked`가 `false`면 대조를 못 한 것: PDF를 열어(Read) 값을 눈으로 확인한 뒤 진행
 5. 나라장터에서 `raw.otherRows`가 비어 있지 않으면(같은 공고의 다른 차수·재입찰이 있음) 어느 건을 골랐는지 메일 보내기 전에 사용자에게 알린다.
 
-## 3-1. 시공능력평가액 대조 및 HTML 확인화면 캡처 (선택 — 업체명이 주어졌거나 도로공사 낙찰자 확인 시)
+## 3-1. 공종 자동 판별 · 시공능력평가액 대조 · HTML 확인화면 캡처 (선택 — 업체명이 주어졌거나 도로공사 낙찰자 확인 시)
 
-사용자가 검토할 업체명(또는 공동수급체 구성원·지분율)을 함께 알려주었거나, 도로공사 결과 JSON에 `winner`가 있어 시공능력 충족 확인까지 요청한 경우 아래 두 명령으로 **요약표**와 **HTML 확인화면 증빙(PDF·PNG)**을 함께 만든다.
+사용자가 검토할 업체명(또는 공동수급체 구성원·지분율)을 함께 알려주었거나, 도로공사 결과 JSON에 `winner`가 있어 시공능력 충족 확인까지 요청한 경우 아래로 **공종 자동 판별 → 수치 대조 요약표 → HTML 확인화면 증빙(PDF·PNG)**을 만든다.
 
 ```bash
-# ① 수치 요약표 (본문 참고표용 — 단독/지분 충족·배수·차액 + 동명이사 경고)
-python3 scripts/check_capability.py --bid-json <outDir>/result.json --company "업체명" [--sub 공종]
+# (선택) 공고문 붙임파일(PDF/HWPX/HWP/DOCX/TXT)이나 상세공고 업종제한 문구로 공종만 먼저 확인
+python3 scripts/detect_trade.py --bid-json <outDir>/result.json [--notice-text "업종제한..."] [--attachment 공고문.hwpx]
+
+# ① 수치 요약표 (본문 참고표용 — --sub 생략 시 --auto-sub / --attachment / --notice-text로 자동 공종 판별)
+python3 scripts/check_capability.py --bid-json <outDir>/result.json --company "업체명" [--sub 공종 | --auto-sub] [--attachment 공고문.hwpx]
 
 # ② HTML 조회기 확인화면 캡처 (첨부용 — --format both|pdf|png, 기본 both)
-node scripts/bid_result/capture_capability_html.js --bid-json <outDir>/result.json --company "업체명" [--sub 공종] --format both
+node scripts/bid_result/capture_capability_html.js --bid-json <outDir>/result.json --company "업체명" [--sub 공종 | --auto-sub] [--attachment 공고문.hwpx] --format both
 ```
 
+- **공종 판별 우선순위**: 1순위 상세공고 업종제한(`상세공고 확정`) → 2순위 공고 붙임파일 입찰참가자격(`공고문 확정`) → 3순위 공고명 키워드(`공고명 추정`).
+  - `confidence: "low"`(`공고명 추정`)인 경우 메일 보고에 **"공고명 기반 추정이므로 실제 입찰공고문 입찰참가자격 확인 필요"**를 반드시 함께 알린다.
+  - 판별 근거 문장(`evidence`)을 함께 확인·보고한다.
 - `multiEntityWarning`이 뜨면 동명이사가 여러 건이라는 뜻이므로 대표자·소재지·등록번호를 함께 알리고 임의로 하나만 고르지 않는다.
-- 공종이 불명확하면 `--sub` 없이 보유 공종 전체를 보여준다.
+- 공종이 판별되지 않고 사용자가 `--sub`도 주지 않았으면 보유 공종 전체를 보여준다.
 - 사용자가 PDF만 원하면 `--format pdf`, 이미지(PNG)만 원하면 `--format png`, 둘 다 원하거나 별도 언급이 없으면 `--format both`로 생성해 첨부한다.
 
 ## 4. 메일 작성·발송 (Gmail 커넥터)
