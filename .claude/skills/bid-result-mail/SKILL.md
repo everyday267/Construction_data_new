@@ -52,12 +52,28 @@ node scripts/bid_result/fetch_bid_result.js ex  --name "고속국도 제30호 �
    - `textCheck.checked`가 `false`면 대조를 못 한 것: PDF를 열어(Read) 값을 눈으로 확인한 뒤 진행
 5. 나라장터에서 `raw.otherRows`가 비어 있지 않으면(같은 공고의 다른 차수·재입찰이 있음) 어느 건을 골랐는지 메일 보내기 전에 사용자에게 알린다.
 
+## 3-1. 시공능력평가액 대조 및 HTML 확인화면 캡처 (선택 — 업체명이 주어졌거나 도로공사 낙찰자 확인 시)
+
+사용자가 검토할 업체명(또는 공동수급체 구성원·지분율)을 함께 알려주었거나, 도로공사 결과 JSON에 `winner`가 있어 시공능력 충족 확인까지 요청한 경우 아래 두 명령으로 **요약표**와 **HTML 확인화면 증빙(PDF·PNG)**을 함께 만든다.
+
+```bash
+# ① 수치 요약표 (본문 참고표용 — 단독/지분 충족·배수·차액 + 동명이사 경고)
+python3 scripts/check_capability.py --bid-json <outDir>/result.json --company "업체명" [--sub 공종]
+
+# ② HTML 조회기 확인화면 캡처 (첨부용 — --format both|pdf|png, 기본 both)
+node scripts/bid_result/capture_capability_html.js --bid-json <outDir>/result.json --company "업체명" [--sub 공종] --format both
+```
+
+- `multiEntityWarning`이 뜨면 동명이사가 여러 건이라는 뜻이므로 대표자·소재지·등록번호를 함께 알리고 임의로 하나만 고르지 않는다.
+- 공종이 불명확하면 `--sub` 없이 보유 공종 전체를 보여준다.
+- 사용자가 PDF만 원하면 `--format pdf`, 이미지(PNG)만 원하면 `--format png`, 둘 다 원하거나 별도 언급이 없으면 `--format both`로 생성해 첨부한다.
+
 ## 4. 메일 작성·발송 (Gmail 커넥터)
 
 `mcp__Gmail__send_message` (초안이면 `mcp__Gmail__create_draft`)
 
 - **제목**: `[개찰결과] {title} ({siteName} {bidNo}[-{bidOrd}]) {basis.label} {basis.amount 천단위 콤마}원` (`bidOrd`가 없으면(도로공사) `-차수`를 뺀다)
-- **htmlBody**: 아래 표 + 한두 줄 안내. 값이 없는 행은 뺀다. 금액은 천단위 콤마 + "원".
+- **htmlBody**: 아래 표 + (시공능력 대조를 수행했다면 대조 요약표) + 한두 줄 안내. 값이 없는 행은 뺀다. 금액은 천단위 콤마 + "원".
 
   | 항목 | 값 |
   |---|---|
@@ -75,11 +91,11 @@ node scripts/bid_result/fetch_bid_result.js ex  --name "고속국도 제30호 �
 
   표 아래 안내:
   - 나라장터만: "추정금액 = 추정가격 + 부가가치세 + 관급자재(국가계약법 시행규칙 제2조), 건설산업기본법상 공사예정금액에 해당합니다."
-  - "첨부: 발주처 사이트 개찰결과 화면 인쇄본(PDF) {파일 수}건 — {basis.label} 확인 근거" 와 사이트 주소(`sourceUrl`). 도로공사는 메뉴 경로 "(입찰 > 공사 > 입찰결과(공사) > 입찰실시결과)"를 붙인다.
+  - "첨부: 발주처 사이트 개찰결과 화면 인쇄본(PDF) {파일 수}건 — {basis.label} 확인 근거" (+ 시공능력 확인화면을 첨부했다면 "및 시공능력평가 조회 확인화면(PDF/PNG) {파일 수}건") 와 사이트 주소(`sourceUrl`). 도로공사는 메뉴 경로 "(입찰 > 공사 > 입찰결과(공사) > 입찰실시결과)"를 붙인다.
 - **body**: 같은 내용을 마크다운 없이 평문으로.
-- **attachments**: `files` 순서대로
-  `{"content": "sha256:{sha256}:{path}", "filename": "{name}", "mimeType": "application/pdf"}`
-  (`path`는 절대경로. 나라장터는 개찰결과 PDF(추정금액 근거)가 먼저, 예비가격산정결과(예정가격) PDF가 다음. LH는 개찰결과내역서 1건, 도로공사는 입찰결과 1건)
+- **attachments**: 개찰결과 `files` 먼저, 이어서 시공능력 확인화면 캡처 `files`(있을 때) 순서대로 첨부
+  `{"content": "sha256:{sha256}:{path}", "filename": "{name}", "mimeType": "{mimeType 또는 application/pdf}"}`
+  (`path`는 절대경로. 나라장터는 개찰결과 PDF(추정금액 근거) → 예비가격산정결과(예정가격) PDF 순, LH는 개찰결과내역서 1건, 도로공사는 입찰결과 1건, 이어서 `시공능력확인_*.pdf` / `시공능력확인_*.png`)
 
 ## 5. 사용자에게 보고
 

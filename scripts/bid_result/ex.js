@@ -180,7 +180,13 @@ async function fetchEX({ bidNo, bidName, months = 12, outDir, browser }) {
         nameCandidates = matches.map(i => `${i.no} ${i.name}`);
         const nos = [...new Set(pool.map(i => i.no))];
         if (!nos.length) throw fatal(`도로공사 입찰결과(공사)에 공고명 '${bidName}'이(가) 없습니다 (공고일자 ${fromDate} 이후).`, 'NOT_FOUND');
-        if (nos.length > 1) throw fatal(`공고명 '${bidName}'에 해당하는 공고가 ${nos.length}건입니다. 공고번호를 지정하세요: ${pool.map(i => `${i.no} ${i.name} (개찰 ${i.openDt})`).join(' / ')}`, 'AMBIGUOUS');
+        if (nos.length > 1) {
+          throw fatal(
+            `공고명 '${bidName}'에 해당하는 공고가 ${nos.length}건입니다. 공고번호를 지정하세요: ${pool.map(i => `${i.no} ${i.name} (개찰 ${i.openDt})`).join(' / ')}`,
+            'AMBIGUOUS',
+            { candidates: pool.map(i => ({ bidNo: i.no, title: i.name, openedAt: i.openDt })) }
+          );
+        }
         no = nos[0];
         log(`공고명 → 공고번호 ${no}${exact.length ? ' (공고명 일치)' : ' (공고명 부분 일치)'}`);
       }
