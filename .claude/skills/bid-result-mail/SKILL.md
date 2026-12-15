@@ -1,6 +1,6 @@
 ---
 name: bid-result-mail
-description: LH(e-Bid)·나라장터·한국도로공사 개찰결과를 공고번호나 공고명으로 조회해 시공능력 비교 기준 금액(추정금액/예정가격)을 확인하고, 사이트 [인쇄] 화면을 PDF로 받아 메일에 첨부해 보낸다. "LH 2604209 개찰결과 OOO에게 보내줘", "나라장터 R26BK01883284 예정가격 메일로", "도로공사 ○○ 건설공사 개찰결과 보내줘", "개찰결과 PDF 첨부해서 송부" 같은 요청에 사용.
+description: LH(e-Bid)·나라장터·한국도로공사 개찰결과를 공고번호나 공고명으로 조회해 시공능력 비교 기준 금액(추정금액/예정가격)과 입찰공고문의 평가기준 업종을 확인하고, 사이트 [인쇄] 화면을 PDF로 받아 메일에 첨부해 보낸다. "LH 2604209 개찰결과 OOO에게 보내줘", "나라장터 R26BK01883284 예정가격 메일로", "도로공사 ○○ 건설공사 개찰결과 보내줘", "개찰결과 PDF 첨부해서 송부" 같은 요청에 사용.
 ---
 
 # 개찰결과 메일 발송
@@ -40,6 +40,8 @@ node scripts/bid_result/fetch_bid_result.js ex  --name "고속국도 제30호 �
   - `fetch_bid_result.js`는 3개 사이트(LH·나라장터·도로공사) 모두에서 **개찰결과 PDF(`files[]`)**뿐 아니라 **입찰공고 상세 화면 PDF(`notice.noticePdf`)**, **공고문/입찰안내서 위주 붙임파일(`notice.attachments[]`)**, **업종제한 텍스트(`notice.licenseText`)**, **공동수급방식(`notice.jointVentureMethod`)**을 함께 수집한다.
   - 설계도면·시방서·물량내역서·단가산출서·안전보건대장·자기평가표 등 대용량/비핵심 첨부는 자동 제외하고(최대 3건, 개별 10MB·합계 15MB 제한, 같은 파일명 `.hwpx`+`.pdf` 중복 시 `.pdf` 우선), Gmail 25MB 첨부 한도를 넘기지 않도록 관리한다. 제외된 파일과 사유는 `notice.skippedAttachments[]`에 기록된다.
   - 수집 직후 `scripts/detect_trade.py`가 `notice.licenseText` → `notice.attachments[]` → `title` 순으로 자동 실행되어 `result.json`의 `tradeDetection`에 기록된다.
+  - 마지막으로 `mailAttachments[]`(메일 첨부 목록: ① 입찰공고 상세 PDF → ② 입찰공고문 → ③ 개찰결과 PDF, Gmail 첨부 형식 포함)를 만들어 둔다.
+  - 이어서 `scripts/detect_eval_industry.py`가 공고문 붙임파일에서 **평가기준 업종**(심사·평가 대상 업종: "심사대상 주업종은…", "적격심사 대상업종은…", "평가대상 업종은…", "‘업종’은…")과 시공능력 기준 문장·업종별 추정금액을 뽑아 `evalIndustry`에 기록한다. `tradeDetection`이 '참가 가능한 업종'이라면 `evalIndustry`는 '어느 업종(부문)의 평가액으로 심사하는가'다.
   - 개찰결과 PDF만 빠르게 받고 싶을 때는 `--no-notice` 옵션을 붙인다.
   - 입찰공고 수집에 일시 오류가 나더라도 개찰결과 수집 자체는 성공(`ok: true`)을 유지하고 `notice.ok: false`로 이유만 남긴다.
 - **공동수급 여부 안내 활용**: `notice.jointVentureMethod`가 `"공동수급불허"` 등으로 확인되면 단독이행 공고임을 참고하되, 공동수급 허용(`"전자 혼합방식"`, 분담이행 등) 공고이거나 값이 비어 있으면 반드시 사용자에게 구성원 전체(및 지분율) 여부를 확인한다.
@@ -59,6 +61,10 @@ node scripts/bid_result/fetch_bid_result.js ex  --name "고속국도 제30호 �
    - `textCheck.checked`가 `false`면 대조를 못 한 것: PDF를 열어(Read) 값을 눈으로 확인한 뒤 진행
 5. 나라장터에서 `raw.otherRows`가 비어 있지 않으면(같은 공고의 다른 차수·재입찰이 있음) 어느 건을 골랐는지 메일 보내기 전에 사용자에게 알린다.
 6. `notice`가 `ok: false`이면 개찰결과 발송은 가능하되 "입찰공고 상세/붙임파일은 자동 수집 실패(`notice.error`)"를 사용자에게 분명히 알린다.
+7. **첨부 목록**: `mailAttachments`에 입찰공고 상세(`입찰공고 상세`)와 입찰공고문(`입찰공고문…`)이 들어 있는지 확인한다. `notice.ok`인데 빠져 있거나 `mailAttachmentsSkipped`가 있으면 그 사실을 메일과 보고에 적는다.
+8. **평가기준 업종**: `evalIndustry.ok`면 `evalIndustry.industry`·`standardSubs`가 `targetIndustry` 원문 문장과 맞는지 **읽어 보고** 쓴다(문장에서 기계적으로 자른 값이다). `evalIndustry`가 없거나 `ok: false`면 메일에 "평가기준 업종: 공고문에서 확인 못 함(공고문 직접 확인 필요)"이라고 쓰고 사용자에게 알린다.
+   - `evalIndustry.division`(예: 건축부문·토목분야)이 있으면 **토목건축공사업 업체는 그 부문 평가액으로 비교**해야 한다. 조회기 데이터에는 토건 전체 평가액만 있으므로 `evalIndustry.notes`의 주의 문구를 메일과 보고에 그대로 싣는다.
+   - 도로공사 통합 공고문은 공구를 ①②③번 건으로 나눈다 — `industryAmounts`에서 해당 공구 줄을 공고문 첫 표(공사명 목록)로 맞춰 고른다.
 
 ## 3-1. 공종 자동 판별 · 시공능력평가액 대조 · HTML 확인화면 캡처 (단독이행 / 공동수급 전원)
 
@@ -77,7 +83,7 @@ node scripts/bid_result/capture_capability_html.js --bid-json <outDir>/result.js
 - **단독 vs 공동수급 주의**:
   - 개찰결과에는 공동수급 구성원이 표시되지 않는다. 사용자가 업체명을 주지 않았으면 임의로 개찰결과 낙찰자 1곳으로만 진행하지 말고, **단독이행인지·공동수급 구성원이 더 있는지 확인**한다.
   - 공동수급(JV)인 경우 **구성원 전원**을 `--company`로 반복 전달해 개별 단독충족 여부·(지분 지정 시) 지분 충족 여부·구성원 합산 참고치를 한 번에 산출하고, HTML 확인화면에도 구성원 전체가 함께 나오도록 캡처한다.
-- **공종 판별 우선순위**: 1순위 상세공고 업종제한(`상세공고 확정`) → 2순위 공고 붙임파일 입찰참가자격(`공고문 확정`) → 3순위 공고명 키워드(`공고명 추정`).
+- **공종 판별 우선순위**: 0순위 공고문 **평가기준 업종**(`evalIndustry.lookupSubs` — `--auto-sub`가 있으면 자동 우선 적용, 토건 평가부문이 있으면 토목건축공사업도 함께 조회) → 1순위 상세공고 업종제한(`상세공고 확정`) → 2순위 공고 붙임파일 입찰참가자격(`공고문 확정`) → 3순위 공고명 키워드(`공고명 추정`).
   - `confidence: "low"`(`공고명 추정`)인 경우 메일 보고에 **"공고명 기반 추정이므로 실제 입찰공고문 입찰참가자격 확인 필요"**를 반드시 함께 알린다.
   - 판별 근거 문장(`evidence`)을 함께 확인·보고한다.
 - `multiEntityWarning`이 뜨면 동명이사가 여러 건이라는 뜻이므로 대표자·소재지·등록번호를 함께 알리고 임의로 하나만 고르지 않는다.
@@ -105,23 +111,25 @@ node scripts/bid_result/capture_capability_html.js --bid-json <outDir>/result.js
   | 설계가격/설계금액 (참고) | `designPrice` (LH는 "설계가격", 도로공사는 "설계금액") |
   | 공동수급 방식 (공고) | `notice.jointVentureMethod` (확보 시) |
   | 이행방식 / 검토 업체 | 단독이행 또는 공동수급(JV) 구성원 전체(지분율) — 시공능력 검토 시 |
-  | 적용 공종 (근거) | 표준 공종명 + 판별 단계(`상세공고 확정` / `공고문 확정` / `공고명 추정`) — 시공능력 검토 시 |
+  | **평가기준 업종 (공고문)** | `evalIndustry.industry` → `standardSubs` (+ "토목건축공사업 업체는 `division` 평가액 기준") — 아래에 `targetIndustry` 원문 1~2문장, `industryAmounts`(업종별 추정금액) 줄, 출처 `sourceFile` |
+  | 적용 공종 (근거) | 표준 공종명 + 판별 단계(`평가기준 업종(공고문)` / `상세공고 확정` / `공고문 확정` / `공고명 추정`) — 시공능력 검토 시 |
   | 조회 시각 | `fetchedAt`을 한국시간(KST)으로 |
 
   표 아래 안내:
   - 나라장터만: "추정금액 = 추정가격 + 부가가치세 + 관급자재(국가계약법 시행규칙 제2조), 건설산업기본법상 공사예정금액에 해당합니다."
   - 첨부 목록 요약 (확보된 항목을 번호대로 명시, `notice.skippedAttachments`가 있으면 도면·내역서 등 제외 파일이 있음을 한 줄 안내) 및 사이트 주소(`sourceUrl`). 도로공사는 메뉴 경로 "(입찰 > 공사 > 입찰결과(공사) > 입찰실시결과)"를 붙인다.
 - **body**: 같은 내용을 마크다운 없이 평문으로.
-- **attachments**: 확보된 증빙을 아래 **4종 풀패키지 순서**로 한 통에 첨부한다 (`path`는 절대경로).
-  `{"content": "sha256:{sha256}:{path}", "filename": "{name}", "mimeType": "{mimeType}"}`
-  1. **입찰공고 상세 화면 PDF**: `result.notice.noticePdf` (존재 시 — 업종제한·참가자격 근거, `application/pdf`)
-  2. **입찰공고문 붙임파일**: `result.notice.attachments[]` (존재 시 — 공고문·입찰안내서 위주, 각 항목의 `mimeType` 사용)
-  3. **개찰결과 PDF**: `result.files[]` (나라장터: 개찰결과 PDF → 예비가격산정결과 PDF 순 / LH: 개찰결과내역서 1건 / 도로공사: 입찰결과 1건)
-  4. **시공능력평가액 확인화면**: `capability_capture.json`의 `files[]` (수행 시 — 구성원 전체가 담긴 `시공능력확인_*.pdf` 및/또는 `시공능력확인_*.png`)
+- **attachments**: **`result.mailAttachments[]`의 `gmail` 항목을 순서 그대로** 넣는다 — 스크립트가 아래 ①②③ 순서·MIME·sha256 파일 참조를 이미 만들어 둔다. 직접 고르거나 순서를 바꾸지 않는다.
+  1. **입찰공고 상세 화면 PDF** (`role: 입찰공고 상세`) — 업종제한·참가자격 근거
+  2. **입찰공고문 붙임파일** (`role: 입찰공고문(평가기준 업종 근거)` / `입찰공고문`) — 공고문·입찰안내서 위주. 평가기준 업종을 뽑은 파일에 "근거" 표시
+  3. **개찰결과 PDF** (`role: 개찰결과`) — 나라장터: 개찰결과 → 예비가격산정결과 / LH: 개찰결과내역서 / 도로공사: 입찰결과
+  4. **시공능력평가액 확인화면**: 시공능력 대조를 했으면 `capability_capture.json`의 `files[]`를 맨 뒤에 덧붙인다 (`{"content": "sha256:{sha256}:{path}", "filename": "{name}", "mimeType": "{mimeType}"}`)
+  - `result.mailAttachmentsSkipped`에 항목이 있으면(파일 없음, Gmail 25MB 한도로 뺀 공고문 등) 본문 첨부 목록 아래에 "제외: 파일명(사유)"를 쓰고 사용자에게도 알린다.
+  - `mailAttachments`가 없는 결과(이 기능 이전 결과 등)만 예외로, 위 순서대로 `notice.noticePdf` → `notice.attachments[]` → `files[]`를 직접 붙인다.
 
 ## 5. 사용자에게 보고
 
-한두 줄로: 공고명, **비교 기준 금액(`basis`)**, 자동 판별 공종(및 판별 단계), 받는 사람, 첨부 파일 이름. 발송했으면 Gmail 링크(`viewUrl`)를 붙인다.
+한두 줄로: 공고명, **비교 기준 금액(`basis`)**, **평가기준 업종(`evalIndustry`, 토건 평가부문)**, 자동 판별 공종(및 판별 단계), 받는 사람, 첨부 파일 이름(`mailAttachments` 순서대로, 제외된 것 포함). 발송했으면 Gmail 링크(`viewUrl`)를 붙인다.
 실패했으면 `error` 내용을 그대로 전하고, 메일은 보내지 않았다고 분명히 말한다.
 
 ## 환경 요건 (막히면 확인)

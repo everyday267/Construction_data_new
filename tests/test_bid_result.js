@@ -7,7 +7,7 @@ const { spawnSync } = require('node:child_process');
 
 const {
   toWon, verifyPdfText, fatal, withRetry,
-  sanitizeFilename, mimeTypeForFile, parseSizeBytes, selectNoticeAttachments,
+  sanitizeFilename, mimeTypeForFile, parseSizeBytes, selectNoticeAttachments, buildMailAttachments,
 } = require('../scripts/bid_result/common');
 const ROOT = path.resolve(__dirname, '..');
 
@@ -176,4 +176,35 @@ test('capture_capability_html auto-detects trades via --auto-sub and --notice-te
   );
   assert.equal(cfg3.error, undefined);
   assert.equal(cfg3.contractType, 'jv');
+});
+
+test('buildMailAttachments orders notice PDF → notice docs (eval source marked) → result PDFs and builds Gmail refs', () => {
+  const ent = (name, bytes) => ({ name, path: `/x/${name}`, bytes, sha256: 'a'.repeat(64), mimeType: name.endsWith('.hwp') ? 'application/x-hwp' : 'application/pdf' });
+  const result = {
+    notice: { noticePdf: ent('상세.pdf', 100), attachments: [ent('입찰공고문.hwp', 200), ent('입찰안내서.pdf', 300)] },
+    files: [ent('개찰결과.pdf', 50), ent('상세.pdf', 100)],   // 중복 경로는 한 번만
+    evalIndustry: { sourceFile: '입찰공고문.hwp' },
+  };
+  const m = buildMailAttachments(result, { exists: () => true });
+  assert.deepEqual(m.attachments.map(a => a.role), ['입찰공고 상세', '입찰공고문(평가기준 업종 근거)', '입찰공고문', '개찰결과']);
+  assert.deepEqual(m.attachments.map(a => a.name), ['상세.pdf', '입찰공고문.hwp', '입찰안내서.pdf', '개찰결과.pdf']);
+  assert.equal(m.totalBytes, 650);
+  assert.deepEqual(m.attachments[1].gmail, { content: `sha256:${'a'.repeat(64)}:/x/입찰공고문.hwp`, filename: '입찰공고문.hwp', mimeType: 'application/x-hwp' });
+  assert.deepEqual(m.skipped, []);
+});
+
+test('buildMailAttachments trims notice docs (eval source last) over the Gmail limit and skips missing files', () => {
+  const ent = (name, bytes) => ({ name, path: `/x/${name}`, bytes, sha256: 'b'.repeat(64), mimeType: 'application/pdf' });
+  const result = {
+    notice: { noticePdf: ent('상세.pdf', 10), attachments: [ent('근거.pdf', 40), ent('기타1.pdf', 40), ent('기타2.pdf', 40)] },
+    files: [ent('개찰결과.pdf', 10), ent('없음.pdf', 5)],
+    evalIndustry: { sourceFile: '근거.pdf' },
+  };
+  const m = buildMailAttachments(result, { limitBytes: 70, exists: p => !p.endsWith('없음.pdf') });
+  assert.deepEqual(m.attachments.map(a => a.name), ['상세.pdf', '근거.pdf', '개찰결과.pdf']);
+  assert.equal(m.totalBytes, 60);
+  assert.equal(m.overLimit, false);
+  assert.deepEqual(m.skipped.map(x => x.name).sort(), ['기타1.pdf', '기타2.pdf', '없음.pdf'].sort());
+  assert.ok(m.skipped.find(x => x.name === '없음.pdf').reason.includes('파일 없음'));
+  assert.ok(m.skipped.find(x => x.name === '기타2.pdf').reason.includes('한도'));
 });

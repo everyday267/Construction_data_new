@@ -13,7 +13,7 @@
 //   공통 옵션:   --out <폴더>  (기본: data/bid_result/<사이트>_<공고번호>_<시각>/)
 //
 // 출력:
-//   stdout  → 결과 JSON 한 덩어리 (예정가격/추정금액, files[], notice{noticePdf, attachments, licenseText, jointVentureMethod}, tradeDetection 등). 진행 로그는 stderr.
+//   stdout  → 결과 JSON 한 덩어리 (예정가격/추정금액, files[], notice{noticePdf, attachments, licenseText, jointVentureMethod}, tradeDetection, evalIndustry 등). 진행 로그는 stderr.
 //   폴더    → 개찰결과 PDF + 입찰공고상세 PDF + 공고문 붙임파일 + result.json
 // 종료코드: 0 성공 / 2 공고 없음·입력 오류 / 3 유찰·비공개·미개찰 / 1 기타 오류(네트워크 등)
 //
@@ -21,7 +21,7 @@
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
-const { log } = require('./common');
+const { log, buildMailAttachments } = require('./common');
 const { fetchLH } = require('./lh');
 const { fetchG2B } = require('./g2b');
 const { fetchEX } = require('./ex');
@@ -77,6 +77,23 @@ function runAutoTradeDetection(resultJsonPath) {
     } catch (e) {
       if (e && e.code === 'ENOENT') continue;
       log(`자동 공종 판별 실행 실패(계속 진행): ${String(e.message || e).split('\n')[0]}`);
+      return null;
+    }
+  }
+  return null;
+}
+
+// 공고문 붙임파일에서 평가기준 업종(심사·평가 대상 업종)과 시공능력 기준 문장 추출 (detect_eval_industry.py)
+function runEvalIndustry(resultJsonPath) {
+  const script = path.resolve(__dirname, '..', 'detect_eval_industry.py');
+  if (!fs.existsSync(script)) return null;
+  for (const py of ['python3', 'python']) {
+    try {
+      const out = execFileSync(py, [script, '--bid-json', resultJsonPath], { encoding: 'utf-8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 60000 });
+      return JSON.parse(out);
+    } catch (e) {
+      if (e && e.code === 'ENOENT') continue;
+      log(`평가기준 업종 추출 실패(계속 진행): ${String(e.stderr || e.message || e).split('\n').filter(Boolean).slice(-1)[0]}`);
       return null;
     }
   }
@@ -159,6 +176,23 @@ function runAutoTradeDetection(resultJsonPath) {
       }
       fs.writeFileSync(resultPath, JSON.stringify(result, null, 2));
     }
+    const notice = result.notice || {};
+    if (Array.isArray(notice.attachments) && notice.attachments.length) {
+      const ev = runEvalIndustry(resultPath);
+      if (ev) {
+        result.evalIndustry = ev;
+        log(ev.ok ? `평가기준 업종(공고문): ${ev.industry || '(업종명 미추출 — 원문 확인)'}${ev.standardSubs && ev.standardSubs.length ? ` → ${ev.standardSubs.join(', ')}` : ''}${ev.division ? ` / 토건 업체는 ${ev.division}` : ''}` : '평가기준 업종: 공고문에서 찾지 못함');
+        fs.writeFileSync(resultPath, JSON.stringify(result, null, 2));
+      }
+    }
+    // 메일 첨부 목록(① 입찰공고 상세 PDF → ② 입찰공고문 → ③ 개찰결과 PDF)
+    const mail = buildMailAttachments(result);
+    result.mailAttachments = mail.attachments;
+    result.mailAttachmentsSkipped = mail.skipped;
+    result.mailAttachmentsBytes = mail.totalBytes;
+    log(`메일 첨부 ${mail.attachments.length}건 (${(mail.totalBytes / 1048576).toFixed(1)}MB): ${mail.attachments.map(a => a.role).join(' → ')}`
+      + (mail.skipped.length ? ` / 제외 ${mail.skipped.length}건: ${mail.skipped.map(x => `${x.name}(${x.reason})`).join(', ')}` : ''));
+    fs.writeFileSync(resultPath, JSON.stringify(result, null, 2));
   }
   process.stdout.write(JSON.stringify(result, null, 2) + '\n');
   process.exit(exitCode);

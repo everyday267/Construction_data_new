@@ -239,7 +239,49 @@ function selectNoticeAttachments(items, opts = {}) {
   return { selected, skipped };
 }
 
+// 메일 첨부 목록을 정해진 순서로 만든다 — 발송 단계는 이 목록의 gmail 항목을 그대로 붙이기만 하면 된다.
+//   ① 입찰공고 상세 화면 PDF(notice.noticePdf) → ② 입찰공고문 붙임파일(notice.attachments[], 평가기준 업종 근거 표시)
+//   → ③ 개찰결과 PDF(files[])   (④ 시공능력 확인화면은 별도 단계 산출물이라 발송 때 뒤에 붙인다)
+// 합계가 Gmail 한도(25MB, 인코딩 여유를 둬 24MB)를 넘으면 ②의 뒤쪽부터 빼고 사유를 남긴다(①·③ 증빙은 끝까지 유지).
+const GMAIL_LIMIT_BYTES = 24 * 1024 * 1024;
+function buildMailAttachments(result, { limitBytes = GMAIL_LIMIT_BYTES, exists = p => fs.existsSync(p) } = {}) {
+  const notice = (result && result.notice) || {};
+  const evalSource = result && result.evalIndustry && result.evalIndustry.sourceFile;
+  const groups = [
+    { role: '입찰공고 상세', items: notice.noticePdf ? [notice.noticePdf] : [] },
+    { role: '입찰공고문', items: Array.isArray(notice.attachments) ? notice.attachments : [] },
+    { role: '개찰결과', items: Array.isArray(result && result.files) ? result.files : [] },
+  ];
+  const picked = [];
+  const skipped = [];
+  const seen = new Set();
+  for (const g of groups) {
+    for (const it of g.items) {
+      if (!it || !it.path || !it.sha256) { skipped.push({ name: it && it.name, role: g.role, reason: '경로·sha256 없음' }); continue; }
+      if (seen.has(it.path)) continue;
+      if (!exists(it.path)) { skipped.push({ name: it.name, role: g.role, reason: '파일 없음' }); continue; }
+      seen.add(it.path);
+      const name = it.name || path.basename(it.path);
+      const role = g.role === '입찰공고문' && evalSource && name === evalSource ? '입찰공고문(평가기준 업종 근거)' : g.role;
+      picked.push({
+        role, name, path: it.path, bytes: it.bytes || 0, mimeType: it.mimeType || mimeTypeForFile(name), sha256: it.sha256,
+        gmail: { content: `sha256:${it.sha256}:${it.path}`, filename: name, mimeType: it.mimeType || mimeTypeForFile(name) },
+      });
+    }
+  }
+  let total = picked.reduce((a, b) => a + (b.bytes || 0), 0);
+  // 한도 초과 시 ② 입찰공고문부터 뒤쪽 순으로 뺀다 (평가기준 업종 근거 파일은 마지막까지 남긴다)
+  const removable = picked.filter(p => p.role === '입찰공고문').reverse().concat(picked.filter(p => p.role === '입찰공고문(평가기준 업종 근거)'));
+  for (const r of removable) {
+    if (total <= limitBytes) break;
+    picked.splice(picked.indexOf(r), 1);
+    total -= r.bytes || 0;
+    skipped.push({ name: r.name, role: r.role, reason: `Gmail 첨부 한도(${Math.round(limitBytes / 1048576)}MB) 초과` });
+  }
+  return { attachments: picked, skipped, totalBytes: total, overLimit: total > limitBytes };
+}
+
 module.exports = {
   UA, log, newContext, toWon, sha256, readFieldsInPage, verifyPdfText, fileInfo, withRetry, fatal, todaySlash,
-  sanitizeFilename, mimeTypeForFile, attachmentInfo, parseSizeBytes, selectNoticeAttachments,
+  sanitizeFilename, mimeTypeForFile, attachmentInfo, parseSizeBytes, selectNoticeAttachments, buildMailAttachments,
 };
