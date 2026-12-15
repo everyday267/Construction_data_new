@@ -185,6 +185,7 @@ node scripts/bid_result/capture_capability_html.js --amount 150000000000 --compa
   | `industryAmounts` / `amountLines` | 업종별 추정금액 표 줄 / 추정금액 구성 | "건축공사업 197,182,502,000원(90.5%)…", "추정금액 : 217,768,531,000원【(추정가격)…+(도급자설치관급금액)…】" |
 
   문장은 기계적으로 자른 값이므로 메일에는 원문 문장을 함께 싣고 사람이 확인한다. 공고문 문구가 새 표현이면 `TARGET_PATTERNS`/`INDUSTRY_CAPTURE`를 보완한다.
+- **메일 첨부 목록 자동 생성** (`mailAttachments`, 2026-12-15): `fetch_bid_result.js`가 마지막에 `buildMailAttachments()`(common.js)로 ① 입찰공고 상세 PDF → ② 입찰공고문(평가기준 업종을 뽑은 파일은 `입찰공고문(평가기준 업종 근거)`) → ③ 개찰결과 PDF 순서의 첨부 목록을 만들어 `result.json`에 넣는다. 각 항목의 `gmail`은 Gmail 커넥터 첨부 형식(`sha256:<해시>:<경로>`) 그대로다. 합계가 24MB(Gmail 25MB 한도 여유)를 넘으면 ②의 뒤쪽부터 빼고(근거 파일은 마지막까지 유지) `mailAttachmentsSkipped`에 사유를 남긴다.
 - **메일 4종 풀패키지 첨부 순서**: ① 입찰공고 상세 화면 PDF(`notice.noticePdf`) → ② 입찰공고문 붙임파일(`notice.attachments[]`, 공고서·입찰안내서 우선, 대용량 도면/내역서 자동 제외) → ③ 개찰결과 PDF(`files[]`) → ④ 시공능력평가액 확인화면(`시공능력확인_*.pdf`/`.png`).
 
 ## 8. 한계

@@ -21,7 +21,7 @@
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
-const { log } = require('./common');
+const { log, buildMailAttachments } = require('./common');
 const { fetchLH } = require('./lh');
 const { fetchG2B } = require('./g2b');
 const { fetchEX } = require('./ex');
@@ -185,6 +185,14 @@ function runEvalIndustry(resultJsonPath) {
         fs.writeFileSync(resultPath, JSON.stringify(result, null, 2));
       }
     }
+    // 메일 첨부 목록(① 입찰공고 상세 PDF → ② 입찰공고문 → ③ 개찰결과 PDF)
+    const mail = buildMailAttachments(result);
+    result.mailAttachments = mail.attachments;
+    result.mailAttachmentsSkipped = mail.skipped;
+    result.mailAttachmentsBytes = mail.totalBytes;
+    log(`메일 첨부 ${mail.attachments.length}건 (${(mail.totalBytes / 1048576).toFixed(1)}MB): ${mail.attachments.map(a => a.role).join(' → ')}`
+      + (mail.skipped.length ? ` / 제외 ${mail.skipped.length}건: ${mail.skipped.map(x => `${x.name}(${x.reason})`).join(', ')}` : ''));
+    fs.writeFileSync(resultPath, JSON.stringify(result, null, 2));
   }
   process.stdout.write(JSON.stringify(result, null, 2) + '\n');
   process.exit(exitCode);
