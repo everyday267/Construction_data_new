@@ -156,6 +156,7 @@ node scripts/bid_result/fetch_bid_result.js ex  --name "고속국도 제30호 �
 # ① 공종 자동 판별 단독 실행 (1순위: 상세공고 업종제한 → 2순위: 붙임 공고문 입찰참가자격 → 3순위: 공고명 추정)
 python3 scripts/detect_trade.py --notice-text "업종제한: 토목건축공사업(0003)"
 python3 scripts/detect_trade.py --bid-json data/bid_result/.../result.json
+python3 scripts/detect_eval_industry.py --bid-json data/bid_result/.../result.json   # 평가기준 업종(공고문)
 
 # ② 수치 대조 요약표 (단독 / 공동수급체 지분율 선택, result.json의 공고상세·붙임파일 자동 연동)
 python3 scripts/check_capability.py --bid-json data/bid_result/.../result.json --company "삼성물산:60" --company "현대건설:40" --auto-sub
@@ -172,6 +173,18 @@ node scripts/bid_result/capture_capability_html.js --amount 150000000000 --compa
 - `detect_trade.py`: 23개 표준 중분류 매핑(구 전문건설 업종명·주력분야·가스시설시공업·한컴 HWP 가운뎃점 유니코드 포함), `전기공사업법` 등 법령명 및 `(...제외)` 괄호 오탐 방지, 입찰참가자격 조항 우선 발췌, 판별 단계(`상세공고 확정`/`공고문 확정`/`공고명 추정`)와 근거 문장을 함께 출력한다.
 - `check_capability.py`: 단독이행(`--contract-type standalone`)과 공동수급(`--company` 여러 개 반복)을 모두 지원한다. 공동수급 시 구성원별 단독충족·지분충족·지분 합계(100%) 검증·구성원 단순합산 참고치를 함께 요약하며, 동명이사(서로 다른 대표자·소재지·등록번호)가 여러 건 나오면 주의 경고를 표시한다.
 - `capture_capability_html.js`: 로컬 `(<연도>) 건설업시공능력평가 조회_v5.html`을 Playwright로 열어 공고 정보·이행방식(단독/공동수급 구성원)·자동 판별 공종 배너·업체명(최대 10개)·공종·기준금액을 자동 입력·검색한 뒤 `시공능력확인_<라벨>.pdf`(A4 가로)와 `시공능력확인_<라벨>.png`(전체 화면)를 생성한다 (`--format both|pdf|png`).
+- `detect_eval_industry.py` (**평가기준 업종**, 2026-12-15): `detect_trade.py`가 '참가 가능한 업종'(입찰참가자격)을 찾는다면, 이 스크립트는 공고문 원문에서 '어느 업종(부문)의 시공능력평가액으로 심사·평가하는가'를 찾는다. `fetch_bid_result.js`가 공종 판별 뒤 자동 실행해 `result.json`의 `evalIndustry`에 기록하고, `check_capability.py --auto-sub`는 이 값(`lookupSubs`)을 가장 먼저 적용한다.
+
+  | 필드 | 내용 | 예 (2026-12 실제 공고) |
+  |---|---|---|
+  | `industry` → `standardSubs` | 평가·심사 대상 업종 → 23개 표준 공종 | 나라장터 R26BK01729172: 건축공사업 / LH 2604209: 기계설비·가스공사업 / 도로공사 202607709: 토목 → 토목공사업 |
+  | `division` | 토목건축공사업 업체를 볼 부문 | "토목건축공사업자의 경우 건축 부문" → 건축부문, "토목건축공사업 업체는 토목분야" → 토목분야 |
+  | `lookupSubs` | 대조에 쓸 공종 (`division`이 있으면 토목건축공사업 포함 — 토건 업체가 빠지지 않게) | 건축공사업, 토목건축공사업 |
+  | `notes` | 주의 문구 — 조회기 데이터엔 토건 전체 평가액만 있어 부문 비교 시 실제보다 크게 잡힘 | |
+  | `targetIndustry` / `capabilityRule` | 원문 문장 (업종을 직접 말하는 문장 우선) / 시공능력 기준 문장 | "심사대상주업종은건축공사업입니다", "시공능력평가액이 해당공사의 추정가격에 미달될 경우 입찰에 참가할 수 없습니다" |
+  | `industryAmounts` / `amountLines` | 업종별 추정금액 표 줄 / 추정금액 구성 | "건축공사업 197,182,502,000원(90.5%)…", "추정금액 : 217,768,531,000원【(추정가격)…+(도급자설치관급금액)…】" |
+
+  문장은 기계적으로 자른 값이므로 메일에는 원문 문장을 함께 싣고 사람이 확인한다. 공고문 문구가 새 표현이면 `TARGET_PATTERNS`/`INDUSTRY_CAPTURE`를 보완한다.
 - **메일 4종 풀패키지 첨부 순서**: ① 입찰공고 상세 화면 PDF(`notice.noticePdf`) → ② 입찰공고문 붙임파일(`notice.attachments[]`, 공고서·입찰안내서 우선, 대용량 도면/내역서 자동 제외) → ③ 개찰결과 PDF(`files[]`) → ④ 시공능력평가액 확인화면(`시공능력확인_*.pdf`/`.png`).
 
 ## 8. 한계

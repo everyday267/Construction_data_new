@@ -145,6 +145,11 @@ function resolveOptions(opt, rootDir = ROOT) {
     || (opt['notice-text'] && opt['notice-text'].length > 0)
     || (opt['notice-file'] && opt['notice-file'].length > 0)
     || (opt.attachment && opt.attachment.length > 0);
+  // 공고문의 평가기준 업종(fetch_bid_result.js 가 result.json 의 evalIndustry 에 기록)이 있으면 참가자격 후보보다 우선
+  const evalIndustry = (bid && bid.evalIndustry && bid.evalIndustry.ok) ? bid.evalIndustry : null;
+  if (!subs.length && shouldAuto && evalIndustry && Array.isArray(evalIndustry.lookupSubs) && evalIndustry.lookupSubs.length) {
+    subs = evalIndustry.lookupSubs.slice(0, 3);
+  }
   if (!subs.length && shouldAuto) {
     try {
       tradeDetection = runAutoTradeDetect(opt, rootDir);
@@ -202,6 +207,7 @@ function resolveOptions(opt, rootDir = ROOT) {
     contractType,
     subs,
     tradeDetection,
+    evalIndustry: (!opt.sub || !opt.sub.length) ? evalIndustry : null,
     bid,
     basisWon,
     basisLabel,
@@ -291,6 +297,11 @@ async function captureHtml(cfg) {
       bannerLines.push(
         `비교 기준 (${cfg.basisLabel}): ${cfg.basisWon.toLocaleString('ko-KR')}원 (${Math.round(cfg.basisWon / 1_000_000).toLocaleString('ko-KR')} 백만원)`
       );
+    }
+    if (cfg.evalIndustry) {
+      const ev = cfg.evalIndustry;
+      bannerLines.push(`평가기준 업종 (공고문): ${(ev.standardSubs || []).join(', ') || ev.industry}`
+        + (ev.division ? ` — 토목건축공사업 업체는 ${ev.division} 평가액 기준 (조회기 값은 토건 전체 평가액)` : ''));
     }
     if (cfg.tradeDetection && cfg.tradeDetection.trades && cfg.tradeDetection.trades.length) {
       const desc = cfg.tradeDetection.trades

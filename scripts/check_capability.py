@@ -248,6 +248,17 @@ def render_markdown(report):
             f"- **비교 기준 ({meta['basisLabel']})**: {meta['basisWon']:,}원 "
             f"(**{round(meta['basisWon'] / 1_000_000):,} 백만원**)"
         )
+    ev = meta.get("evalIndustry")
+    if ev:
+        lines.append(
+            f"- **평가기준 업종(공고문)**: {', '.join(ev.get('standardSubs') or []) or ev.get('industry')}"
+            + (f" — 토목건축공사업 업체는 **{ev['division']}** 평가액 기준" if ev.get("division") else "")
+            + (f" [{ev['sourceFile']}]" if ev.get("sourceFile") else "")
+        )
+        for s_ in (ev.get("targetIndustry") or [])[:2]:
+            lines.append(f"  - 원문: {s_}")
+        for n_ in ev.get("notes") or []:
+            lines.append(f"  - ⚠ {n_}")
     td = meta.get("tradeDetection")
     if td and td.get("trades"):
         src_summary = ", ".join(
@@ -334,6 +345,12 @@ def render_text(report):
         lines.append(f"이행방식: {summary['contractTypeLabel']} ({summary['memberCount']}개사)")
     if meta.get("basisWon") is not None:
         lines.append(f"비교 기준({meta['basisLabel']}): {meta['basisWon']:,}원 ({round(meta['basisWon'] / 1_000_000):,} 백만원)")
+    ev = meta.get("evalIndustry")
+    if ev:
+        lines.append("평가기준 업종(공고문): " + (", ".join(ev.get("standardSubs") or []) or str(ev.get("industry")))
+                     + (f" / 토건 업체는 {ev['division']} 기준" if ev.get("division") else ""))
+        for n_ in ev.get("notes") or []:
+            lines.append(f"  ! {n_}")
     td = meta.get("tradeDetection")
     if td and td.get("trades"):
         lines.append("자동 판별 공종: " + ", ".join(f"{t['sub']}({t['sourceLabel']})" for t in td["trades"]))
@@ -415,6 +432,12 @@ def main():
 
     subs_to_use = list(args.sub)
     should_auto = args.auto_sub or bool(args.notice_text or args.notice_file or args.attachment)
+    # 공고문의 평가기준 업종(심사·평가 대상 업종)이 확인됐으면 참가자격 후보보다 우선한다
+    ev = (bid or {}).get("evalIndustry") or {}
+    if not subs_to_use and should_auto and (ev.get("lookupSubs") or ev.get("standardSubs")):
+        subs_to_use = list(ev.get("lookupSubs") or ev["standardSubs"])
+        meta["subs"] = list(subs_to_use)
+        meta["evalIndustry"] = ev
     if not subs_to_use and should_auto:
         notice_texts = list(args.notice_text)
         for nf in args.notice_file:
